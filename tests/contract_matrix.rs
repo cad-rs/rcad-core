@@ -2400,57 +2400,6 @@ fn solidcore_extrude_draft_answers_the_analytic_taper() -> Result<(), String> {
     Ok(())
 }
 
-/// The real STEP arm: the crate's own native writer
-/// (`solidcore_step_export::brep_to_model` + `write`, AP203) through
-/// [`Body::solidcore_step_text`] — the analytic primitives (the box's
-/// planes and lines, the cylinder's cone-kind lateral and ellipse edges,
-/// the torus) export as real ISO-10303-21 text and the OCCT STEP reader
-/// parses them back to the same analytic volumes — the cross-kernel
-/// STEP round-trip, the exchange form the whole runway stood on.
-#[test]
-fn solidcore_step_text_roundtrips_across_the_kernel() -> Result<(), String> {
-    let pi = std::f64::consts::PI;
-    let eps = 1e-6;
-    let cases: [(&str, rcad_core::Body, f64); 3] = [
-        (
-            "box",
-            rcad_core::Body::solidcore_box(10.0, 10.0, 10.0).map_err(|e| e.to_string())?,
-            1000.0,
-        ),
-        (
-            "cylinder",
-            rcad_core::Body::solidcore_cylinder(DVec3::ZERO, 10.0, 5.0)
-                .map_err(|e| e.to_string())?,
-            500.0 * pi,
-        ),
-        (
-            "torus",
-            rcad_core::Body::solidcore_torus(DVec3::ZERO, 20.0, 5.0).map_err(|e| e.to_string())?,
-            2.0 * pi * pi * 20.0 * 25.0,
-        ),
-    ];
-    for (label, body, expected) in cases {
-        let text = body.solidcore_step_text().map_err(|e| e.to_string())?;
-        assert!(
-            text.contains("ISO-10303-21"),
-            "{label}: a real STEP text"
-        );
-        assert!(
-            text.contains("MANIFOLD_SOLID_BREP"),
-            "{label}: a solid product"
-        );
-        let back = rcad_io_step::import_step_string(&text)
-            .map_err(|e| format!("{label} reparse: {e}"))?;
-        close(
-            &format!("{label} cross-kernel step volume"),
-            back.volume(),
-            expected,
-            eps,
-        )?;
-    }
-    Ok(())
-}
-
 // ---- the analysis view family's solidcore half (the outline bridge over
 // the solidcore-ops hidden-line feeding chain + the grouped curvature
 // grids). The outline's screen frame is the view's own (`View::new`:

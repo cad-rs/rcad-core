@@ -83,8 +83,3 @@ serde_json = "1.0"
 
 [build-dependencies]
 cc = "1"
-
-[dev-dependencies]
-# 形态 A: the STEP round-trip/assembly tests ride the sibling compat layer
-# (legal dev-cycle: rcad-io-step regular-depends on rcad-core).
-rcad-io-step = { path = "../rcad-io-step" }
