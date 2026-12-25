@@ -4,7 +4,7 @@
 use glam::DVec3;
 use rcad_core::Body;
 
-fn extents(tess: &rcad_mesh::display::Tessellation) -> [f32; 3] {
+fn extents(tess: &rcad_core::Tessellation) -> [f32; 3] {
     let mut min = [f32::MAX; 3];
     let mut max = [f32::MIN; 3];
     for node in &tess.nodes {
@@ -19,7 +19,7 @@ fn extents(tess: &rcad_mesh::display::Tessellation) -> [f32; 3] {
 #[test]
 fn a_solidcore_body_tessellates() {
     let body = Body::solidcore_box(10.0, 6.0, 2.0).expect("solidcore box");
-    let tess = body.tessellate(&rcad_mesh::display::TessellationOptions::default());
+    let tess = body.tessellate(&rcad_core::TessellationOptions::default());
     assert_eq!(tess.indices.len(), 36, "the box's 12 triangles");
     let e = extents(&tess);
     for (got, want) in e.iter().zip([10.0_f32, 6.0, 2.0]) {
@@ -40,7 +40,7 @@ fn a_triangle_soup_body_tessellates() {
         &[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
     )
     .expect("soup tetra");
-    let tess = soup.tessellate(&rcad_mesh::display::TessellationOptions::default());
+    let tess = soup.tessellate(&rcad_core::TessellationOptions::default());
     assert_eq!(tess.indices.len(), 12, "the four tetra triangles");
     let e = extents(&tess);
     for (got, want) in e.iter().zip([10.0_f32, 6.0, 2.0]) {
@@ -51,6 +51,6 @@ fn a_triangle_soup_body_tessellates() {
 #[test]
 fn an_occt_body_tessellates() {
     let body = Body::box_solid(10.0, 6.0, 2.0).expect("occt box");
-    let tess = body.tessellate(&rcad_mesh::display::TessellationOptions::default());
+    let tess = body.tessellate(&rcad_core::TessellationOptions::default());
     assert!(!tess.indices.is_empty());
 }

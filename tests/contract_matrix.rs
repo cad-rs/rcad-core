@@ -441,7 +441,7 @@ fn identity_sharing_and_deep_clone(arm: &dyn ContractArm) -> Result<(), String> 
 /// triangulations are written back into the shared shape).
 fn tessellation_serves_a_display_mesh(arm: &dyn ContractArm) -> Result<(), String> {
     let a = arm.cube10();
-    let options = rcad_mesh::display::TessellationOptions::default();
+    let options = rcad_core::TessellationOptions::default();
     if arm.profile().tess_refuses {
         let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _ = a.tessellate(&options);
@@ -1693,7 +1693,7 @@ fn solidcore_tess_serves_boolean_results() -> Result<(), String> {
     let b = Body::solidcore_box_at(DVec3::new(5.0, 5.0, 5.0), 10.0, 10.0, 10.0).unwrap();
     let fused = a.boolean(&b, BoolOp::Union).expect("the shifted fuse");
     close("fuse volume", fused.volume(), 1875.0, 1e-6)?;
-    let t = fused.tessellate(&rcad_mesh::display::TessellationOptions::default());
+    let t = fused.tessellate(&rcad_core::TessellationOptions::default());
     if t.indices.is_empty() || t.indices.len() % 3 != 0 {
         return Err("no triangle soup in the boolean result's mesh".into());
     }

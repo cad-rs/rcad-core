@@ -83,7 +83,7 @@ pub fn shrinkwrap_body_with_tolerance(
             "shrinkwrap: the source body is degenerate".into(),
         ));
     }
-    let mut opts = rcad_mesh::display::TessellationOptions::default();
+    let mut opts = crate::TessellationOptions::default();
     let defl = tolerance.unwrap_or((diag * 1e-3).max(1e-5));
     opts.deflection = defl;
     opts.angle = 0.15;

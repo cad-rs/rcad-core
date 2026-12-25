@@ -78,10 +78,9 @@ pub use backend::{InertiaTensor, KernelBackend, PrincipalProps};
 
 /// The OCCT adapter door (B-类): kernel-form shape access, confined to the
 /// sanctioned adapter set.
-mod display_mesh;
+pub mod display_mesh;
+pub use display_mesh::{Node3, Tessellation, TessellationOptions};
 pub mod occt;
-
-use rcad_mesh::display::{Tessellation, TessellationOptions};
 
 /// The neutral product-facing surface of the mesher facade: the render and
 /// product layers name these at the crate root, never through [`occt`].
@@ -119,15 +118,9 @@ pub mod direct_edit;
 // crate `rcad-io-step` (the product-interop family, the healing facade, and
 // the Body-facing STEP/OBJ doors). rcad-core no longer depends on rocct-step.
 
-/// The shared FE mesh data model (rcad-mesh), behind the facade. Display
-/// mesh types live in `rcad_mesh::display` and are not re-exported here.
+/// The shared mesh data model (rcad-mesh), behind the facade.
 pub mod mesh {
-    pub use rcad_mesh::{
-        Analysis, Element, ElementType, GhostElement, GhostEntity, Mesh, Node,
-        PartitionInfo, PartitionedEntity, PeriodicLink, Point3, Primitive, PrimitiveKind,
-        ReconstructedFace, ReconstructionModel, ReconstructionResidual, RegionFit, Vector3,
-        gmsh_node_count, re_contract,
-    };
+    pub use rcad_mesh::*;
 }
 
 /// Surface-domain operations on `Body` (the surface-body architecture card,
@@ -3032,7 +3025,7 @@ impl Body {
     /// route: the display tessellation f64-rounded, triangles as triples —
     /// the same divergence-theorem input the soup backend carries).
     fn triangulated_soup(&self) -> crate::repr::TriangleSoup {
-        let tess = self.tessellate(&rcad_mesh::display::TessellationOptions {
+        let tess = self.tessellate(&crate::display_mesh::TessellationOptions {
             deflection: 0.001,
             angle: 0.1,
             ..Default::default()

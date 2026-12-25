@@ -1170,7 +1170,7 @@ fn torus_mid_surface(
         ));
     }
     let span = 0.5 * (span_a + span_b);
-    let mut opts = rcad_mesh::display::TessellationOptions::default();
+    let mut opts = crate::TessellationOptions::default();
     let defl = (scale * 0.01).max(1e-3);
     opts.deflection = defl;
     opts.angle = 0.2;

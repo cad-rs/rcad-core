@@ -225,7 +225,7 @@ fn push_node(
     surface: &Surface,
     uv: Point2,
     opposite: bool,
-    mesh: &mut rcad_mesh::display::Tessellation,
+    mesh: &mut crate::display_mesh::Tessellation,
 ) -> Result<u32, String> {
     let (p, _su, _sv) = surface
         .evaluate_1st_derivatives(k, uv, true, true)
@@ -244,7 +244,7 @@ fn push_node(
 fn emit_quad(
     quad: [u32; 4],
     opposite: bool,
-    mesh: &mut rcad_mesh::display::Tessellation,
+    mesh: &mut crate::display_mesh::Tessellation,
 ) {
     // The quad corners are (u0v0, u1v0, u1v1, u0v1); Su x Sv is the
     // unflipped surface normal, so the (0,1,2)(0,2,3) winding faces the
@@ -268,7 +268,7 @@ fn emit_refined_leaf(
     surface: &Surface,
     rings: &[Vec<Point2>],
     opposite: bool,
-    mesh: &mut rcad_mesh::display::Tessellation,
+    mesh: &mut crate::display_mesh::Tessellation,
     (u0, u1): (f64, f64),
     (v0, v1): (f64, f64),
     depth: u8,
@@ -345,12 +345,12 @@ fn emit_refined_leaf(
 /// The display tessellation of a SolidCore brep (see the module docs).
 pub(crate) fn tessellate(
     b: &mut solidcore::Brep,
-    options: &rcad_mesh::display::TessellationOptions,
-) -> Result<rcad_mesh::display::Tessellation, String> {
+    options: &crate::display_mesh::TessellationOptions,
+) -> Result<crate::display_mesh::Tessellation, String> {
     // The empty boolean result has no geometry: the empty display mesh IS
     // the honest answer (zero triangles on a zero-material body).
     if crate::solidcore::is_empty_result(b) {
-        return Ok(rcad_mesh::display::Tessellation {
+        return Ok(crate::display_mesh::Tessellation {
             nodes: Vec::new(),
             indices: Vec::new(),
             line_indices: Vec::new(),
@@ -381,7 +381,7 @@ pub(crate) fn tessellate(
         aspect_ratio_3d: 0.0,
     };
 
-    let mut mesh = rcad_mesh::display::Tessellation {
+    let mut mesh = crate::display_mesh::Tessellation {
         nodes: Vec::new(),
         indices: Vec::new(),
         line_indices: Vec::new(),
@@ -440,7 +440,7 @@ fn tessellate_face(
     fid: solidcore::FaceId,
     driver: &SurfaceTessDriver,
     cache_opts: &SurfaceCacheOptions,
-    mesh: &mut rcad_mesh::display::Tessellation,
+    mesh: &mut crate::display_mesh::Tessellation,
 ) -> Result<(), String> {
     let deflection = cache_opts.chord_height_tolerance;
     let angle_deg = cache_opts.ang_tol_rad.to_degrees();
