@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use glam::DVec3;
 
-use crate::display_mesh::Tessellation;
+use rcad_mesh::display::Tessellation;
 use crate::geom_value::CurveValue;
 use crate::Body;
 

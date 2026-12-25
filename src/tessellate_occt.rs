@@ -6,7 +6,7 @@
 //! the render layer and its fixtures, and the LOD/cache entries map onto
 //! the active backend's tessellation.
 
-use crate::display_mesh::{LodLevel, Tessellation, TessellationOptions};
+use rcad_mesh::display::{LodLevel, Tessellation, TessellationOptions};
 use crate::Body;
 
 /// The mesh-purpose selector (kept for API compatibility; the active

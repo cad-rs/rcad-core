@@ -855,7 +855,7 @@ fn solidcore_through_hole_face_loops() {
     assert_eq!(wall["edges"].as_array().unwrap().len(), 4, "2 rims + seam x2");
     // The display mesh serves the holed caps (the ring refinement emits
     // the annulus around the circle).
-    let t = cut.tessellate(&rcad_core::TessellationOptions::default());
+    let t = cut.tessellate(&rcad_mesh::display::TessellationOptions::default());
     assert!(!t.indices.is_empty() && t.indices.len() % 3 == 0);
     assert!(!t.line_indices.is_empty(), "the boundary edges ride the mesh");
     assert_eq!(t.face_ranges.len(), 7);

@@ -48,7 +48,7 @@ pub(crate) fn position_key(p: DVec3) -> (i64, i64, i64) {
 /// resulting triangle set into a deduplicated surface mesh.
 pub fn surface_mesh(body: &crate::Body) -> Mesh {
     let a_tessellation =
-        body.tessellate(&crate::display_mesh::TessellationOptions::default());
+        body.tessellate(&rcad_mesh::display::TessellationOptions::default());
     let a_nodes: Vec<[f64; 3]> = a_tessellation
         .nodes
         .iter()
