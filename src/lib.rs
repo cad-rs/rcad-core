@@ -39,6 +39,7 @@ pub mod curve_extrema;
 mod thrivima_affine;
 mod thrivima_offset;
 mod thrivima_surface;
+mod thrivima_tess;
 
 /// The neutral occurrence walk door: the element-identity numbering
 /// (picks / persistent names / anchors) built over the backends — the
@@ -1393,24 +1394,7 @@ impl Body {
     pub fn tessellate(&self, options: &TessellationOptions) -> Tessellation {
         if self.is_occt_rust() {
             let payload = crate::repr::lock_occt_rust(self);
-            let (nodes, indices) = crate::occt_payload::thrivima_tessellate(
-                &payload,
-                options.deflection,
-                options.angle,
-            )
-            .unwrap_or_else(|e| panic!("the thrivima tessellate door: {e}"));
-            return Tessellation {
-                nodes: nodes
-                    .iter()
-                    .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
-                    .collect(),
-                indices,
-                line_indices: Vec::new(),
-                seam_line_indices: Vec::new(),
-                normals: Vec::new(),
-                uvs: Vec::new(),
-                face_ranges: Vec::new(),
-            };
+            return crate::thrivima_tess::tessellate(&payload, options);
         }
         if self.is_solidcore() {
             // The SurfaceTessDriver pipeline (the solidcore_tess module):

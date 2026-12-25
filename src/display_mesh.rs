@@ -233,11 +233,19 @@ impl crate::Body {
     }
 
     /// The per-edge line ranges for an already-built mesh (the scene's
-    /// precomputed display mesh).
+    /// precomputed display mesh). The Thrivima arm derives the same
+    /// deterministic edge runs the tessellation pass emitted; a backend
+    /// without edge topology answers an empty map.
     pub fn tessellate_edges_with(&self, mesh: &Tessellation) -> TessellationEdges {
+        let edges = if self.is_occt_rust() {
+            let payload = crate::repr::lock_occt_rust(self);
+            crate::thrivima_tess::edge_line_ranges(&payload.roots)
+        } else {
+            std::collections::BTreeMap::new()
+        };
         TessellationEdges {
             mesh: mesh.clone(),
-            edges: std::collections::BTreeMap::new(),
+            edges,
         }
     }
 }

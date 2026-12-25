@@ -430,6 +430,110 @@ fn world_key(world: &DAffine3) -> [u64; 12] {
     out
 }
 
+/// One placed occurrence of the Thrivima walk: the shape handle, the
+/// composed world placement, the composed orientation sign (+1 Forward,
+/// -1 Reversed) and the global walk ordinal (the same numbering as
+/// [`ThrivimaOccurrence::ordinal`]).
+#[derive(Debug, Clone)]
+pub struct ThrivimaPlacedOccurrence {
+    pub ordinal: usize,
+    pub shape: occt_topo::Shape,
+    pub world: DAffine3,
+    pub orientation_sign: f64,
+}
+
+/// The placed occurrence walk: the same DFS + (TShape, world) dedup
+/// ordering as [`thrivima_occurrences`], carrying the shape handle and the
+/// composed orientation sign alongside the world placement (the
+/// tessellation pipeline's face/edge read).
+pub fn thrivima_placed_occurrences(
+    roots: &[occt_topo::Shape],
+) -> (
+    Vec<ThrivimaPlacedOccurrence>,
+    Vec<ThrivimaPlacedOccurrence>,
+    Vec<ThrivimaPlacedOccurrence>,
+) {
+    use occt_topo::ShapeEnum;
+    let mut vertices = Vec::new();
+    let mut edges = Vec::new();
+    let mut faces = Vec::new();
+    let mut seen: std::collections::HashSet<(usize, [u64; 12])> = Default::default();
+    #[allow(clippy::too_many_arguments)]
+    fn walk(
+        s: &occt_topo::Shape,
+        parent: DAffine3,
+        parent_orient: occt_topo::Orientation,
+        ordinal: &mut usize,
+        seen: &mut std::collections::HashSet<(usize, [u64; 12])>,
+        vertices: &mut Vec<ThrivimaPlacedOccurrence>,
+        edges: &mut Vec<ThrivimaPlacedOccurrence>,
+        faces: &mut Vec<ThrivimaPlacedOccurrence>,
+    ) {
+        let world = compose(&parent, s);
+        let key = (s.tshape_addr(), world_key(&world));
+        if !seen.insert(key) {
+            return;
+        }
+        let orient = parent_orient.compose(s.orientation());
+        let sign = if orient == occt_topo::Orientation::Reversed {
+            -1.0
+        } else {
+            1.0
+        };
+        let record = |ordinal: &mut usize| ThrivimaPlacedOccurrence {
+            ordinal: *ordinal,
+            shape: s.clone(),
+            world,
+            orientation_sign: sign,
+        };
+        match s.shape_type() {
+            ShapeEnum::Compound | ShapeEnum::CompSolid | ShapeEnum::Solid | ShapeEnum::Shell => {
+                for c in shape_children(s) {
+                    walk(&c, world, orient, ordinal, seen, vertices, edges, faces);
+                }
+            }
+            ShapeEnum::Face => {
+                faces.push(record(ordinal));
+                *ordinal += 1;
+                for w in shape_children(s) {
+                    walk(&w, world, orient, ordinal, seen, vertices, edges, faces);
+                }
+            }
+            ShapeEnum::Wire => {
+                for e in shape_children(s) {
+                    walk(&e, world, orient, ordinal, seen, vertices, edges, faces);
+                }
+            }
+            ShapeEnum::Edge => {
+                edges.push(record(ordinal));
+                *ordinal += 1;
+                for v in shape_children(s) {
+                    walk(&v, world, orient, ordinal, seen, vertices, edges, faces);
+                }
+            }
+            ShapeEnum::Vertex => {
+                vertices.push(record(ordinal));
+                *ordinal += 1;
+            }
+            _ => {}
+        }
+    }
+    let mut ordinal = 0usize;
+    for root in roots {
+        walk(
+            root,
+            DAffine3::IDENTITY,
+            occt_topo::Orientation::Forward,
+            &mut ordinal,
+            &mut seen,
+            &mut vertices,
+            &mut edges,
+            &mut faces,
+        );
+    }
+    (vertices, edges, faces)
+}
+
 pub fn thrivima_occurrences(roots: &[occt_topo::Shape]) -> (Vec<ThrivimaOccurrence>, Vec<ThrivimaOccurrence>, Vec<ThrivimaOccurrence>) {
     let mut vertices = Vec::new();
     let mut edges = Vec::new();
