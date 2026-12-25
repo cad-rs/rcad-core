@@ -3333,72 +3333,50 @@ fn solidcore_patch_and_boundary_doors_answer_analytic_areas() -> Result<(), Stri
     Ok(())
 }
 
-/// The reconstruction write-back's solidcore door (the 6bh neutralization):
-/// a 10x10 plane (100), the same with a 4x4 hole (84), two planes sharing
-/// an edge sewn into one shell (200), and a quarter cylinder band r=5 over
-/// 4 high bounded by chords on the surface — projected to the surface the
-/// UV loop is the theta 0..90 x z 2..6 rectangle, area 10*pi exact.
+/// The neutral solidcore surface-patch + sew doors (the reconstruction
+/// write-back's solidcore arm): a 10x10 plane (100), the same with a 4x4
+/// hole (84), two planes sharing an edge sewn into one shell (200), and a
+/// quarter cylinder band r=5 over 4 high bounded by chords on the surface —
+/// projected to the surface the UV loop is the theta 0..90 x z 2..6 rectangle,
+/// area 10*pi exact.
 #[test]
-fn solidcore_reconstruct_shell_answers_analytic_areas() -> Result<(), String> {
-    use rcad_core::mesh::{Primitive, ReconstructedFace, ReconstructionModel};
+fn solidcore_surface_patch_and_sew_answer_analytic_areas() -> Result<(), String> {
+    use rcad_core::geom_math::{CylindricalSurface, Plane, SphericalSurface, Surface3};
     let rect = vec![
         DVec3::new(0.0, 0.0, 0.0),
         DVec3::new(10.0, 0.0, 0.0),
         DVec3::new(10.0, 10.0, 0.0),
         DVec3::new(0.0, 10.0, 0.0),
     ];
-    let plane = |loops: Vec<Vec<DVec3>>| ReconstructionModel {
-        faces: vec![ReconstructedFace {
-            label: 1,
-            primitive: Primitive::Plane {
-                normal: DVec3::Z,
-                d: 0.0,
-            },
-            loops,
-        }],
-        ..Default::default()
-    };
-    let one = rcad_core::Body::solidcore_reconstruct_shell(&plane(vec![rect.clone()]))
+    let z_plane = Surface3::Plane(Plane::new(rect[0], DVec3::Z));
+    let one = rcad_core::Body::solidcore_surface_patch(&z_plane, &[rect.clone()])
         .map_err(|e| e.to_string())?;
-    close("the plane shell area", one.area(), 100.0, 1e-6)?;
-    let holed = rcad_core::Body::solidcore_reconstruct_shell(&plane(vec![
-        rect.clone(),
-        vec![
-            DVec3::new(3.0, 3.0, 0.0),
-            DVec3::new(7.0, 3.0, 0.0),
-            DVec3::new(7.0, 7.0, 0.0),
-            DVec3::new(3.0, 7.0, 0.0),
+    close("the plane patch area", one.area(), 100.0, 1e-6)?;
+    let holed = rcad_core::Body::solidcore_surface_patch(
+        &z_plane,
+        &[
+            rect.clone(),
+            vec![
+                DVec3::new(3.0, 3.0, 0.0),
+                DVec3::new(7.0, 3.0, 0.0),
+                DVec3::new(7.0, 7.0, 0.0),
+                DVec3::new(3.0, 7.0, 0.0),
+            ],
         ],
-    ]))
+    )
     .map_err(|e| e.to_string())?;
     close("the holed plane area", holed.area(), 84.0, 1e-6)?;
-    let two = ReconstructionModel {
-        faces: vec![
-            ReconstructedFace {
-                label: 5,
-                primitive: Primitive::Plane {
-                    normal: DVec3::Z,
-                    d: 0.0,
-                },
-                loops: vec![rect.clone()],
-            },
-            ReconstructedFace {
-                label: 6,
-                primitive: Primitive::Plane {
-                    normal: DVec3::Y,
-                    d: 0.0,
-                },
-                loops: vec![vec![
-                    DVec3::new(0.0, 0.0, 0.0),
-                    DVec3::new(10.0, 0.0, 0.0),
-                    DVec3::new(10.0, 0.0, 10.0),
-                    DVec3::new(0.0, 0.0, 10.0),
-                ]],
-            },
-        ],
-        ..Default::default()
-    };
-    let sewn = rcad_core::Body::solidcore_reconstruct_shell(&two).map_err(|e| e.to_string())?;
+    let side_loop = vec![
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 0.0, 10.0),
+        DVec3::new(0.0, 0.0, 10.0),
+    ];
+    let y_plane = Surface3::Plane(Plane::new(side_loop[0], DVec3::Y));
+    let side = rcad_core::Body::solidcore_surface_patch(&y_plane, &[side_loop])
+        .map_err(|e| e.to_string())?;
+    let sewn = rcad_core::Body::solidcore_sew_shell(&[one, side])
+        .map_err(|e| e.to_string())?;
     assert_eq!(sewn.face_count(), 2, "two sewn faces");
     close("the two-plane shell area", sewn.area(), 200.0, 1e-6)?;
     let r = 5.0_f64;
@@ -3413,19 +3391,10 @@ fn solidcore_reconstruct_shell_answers_analytic_areas() -> Result<(), String> {
             )
         })
         .collect();
-    let cyl = ReconstructionModel {
-        faces: vec![ReconstructedFace {
-            label: 3,
-            primitive: Primitive::Cylinder {
-                axis_point: DVec3::ZERO,
-                axis_dir: DVec3::Z,
-                radius: r,
-            },
-            loops: vec![cyl_loop],
-        }],
-        ..Default::default()
-    };
-    let sheet = rcad_core::Body::solidcore_reconstruct_shell(&cyl).map_err(|e| e.to_string())?;
+    let cylinder = Surface3::Cylinder(CylindricalSurface::new(DVec3::ZERO, DVec3::Z, r));
+    let sheet =
+        rcad_core::Body::solidcore_surface_patch(&cylinder, &[cyl_loop])
+            .map_err(|e| e.to_string())?;
     close(
         "the cylinder patch area",
         sheet.area(),
@@ -3443,25 +3412,19 @@ fn solidcore_reconstruct_shell_answers_analytic_areas() -> Result<(), String> {
         let lat = lat_deg.to_radians();
         DVec3::new(rr * lat.cos() * lon.cos(), rr * lat.cos() * lon.sin(), rr * lat.sin())
     };
-    let sph = ReconstructionModel {
-        faces: vec![ReconstructedFace {
-            label: 4,
-            primitive: Primitive::Sphere {
-                center: DVec3::ZERO,
-                radius: rr,
-            },
-            loops: vec![vec![
-                sph_pt(100.0, -30.0),
-                sph_pt(160.0, -30.0),
-                sph_pt(160.0, 30.0),
-                sph_pt(100.0, 30.0),
-            ]],
-        }],
-        ..Default::default()
-    };
-    let sphere = rcad_core::Body::solidcore_reconstruct_shell(&sph).map_err(|e| e.to_string())?;
-    assert_eq!(sphere.face_count(), 1, "one sphere face");
-    close("the sphere patch area", sphere.area(), 112.4094380179936, 1e-6)?;
+    let sphere = Surface3::Sphere(SphericalSurface::new(DVec3::ZERO, DVec3::Z, rr));
+    let patch = rcad_core::Body::solidcore_surface_patch(
+        &sphere,
+        &[vec![
+            sph_pt(100.0, -30.0),
+            sph_pt(160.0, -30.0),
+            sph_pt(160.0, 30.0),
+            sph_pt(100.0, 30.0),
+        ]],
+    )
+    .map_err(|e| e.to_string())?;
+    assert_eq!(patch.face_count(), 1, "one sphere face");
+    close("the sphere patch area", patch.area(), 112.4094380179936, 1e-6)?;
     Ok(())
 }
 

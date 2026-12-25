@@ -1,9 +1,9 @@
-//! Mesh geometry queries: the triangle set of a [`Mesh`] stored once and
-//! scanned linearly for ray / nearest queries.
+//! Triangle-set geometry queries: the triangles are stored once and scanned
+//! linearly for ray / nearest queries.
 //!
-//! Two consumer shapes are provided:
-//!   - [`MeshQuery::new`] — every `Triangle3` element of a mesh, in element
-//!     order;
+//! Consumer shapes:
+//!   - [`MeshQuery::from_indexed`] — an indexed triangle list over a vertex
+//!     array (the display-mesh picking path);
 //!   - [`MeshQuery::from_triangle_soup`] — an explicit triangle list, for a
 //!     caller that already filtered the surface (the deviation boundary test).
 //!
@@ -16,8 +16,6 @@
 //! query point.
 
 use glam::DVec3;
-
-use rcad_mesh::{ElementType, Mesh};
 
 /// The ray-triangle tolerance: the barycentric test is widened by `EPS`, so a
 /// ray running along a shared edge reports the hit on BOTH adjacent triangles
@@ -47,32 +45,6 @@ pub struct MeshQuery {
 }
 
 impl MeshQuery {
-    /// Mounts every `Triangle3` element of `mesh` (element order).
-    pub fn new(mesh: &Mesh) -> Self {
-        let mut triangles = Vec::new();
-        for (element_index, element) in mesh.elements.iter().enumerate() {
-            if element.etype != ElementType::Triangle3 || element.node_ids.len() != 3 {
-                continue;
-            }
-            let mut vertices = [DVec3::ZERO; 3];
-            let mut is_ok = true;
-            for k in 0..3 {
-                let Some(node) = mesh.nodes.get(&element.node_ids[k]) else {
-                    is_ok = false;
-                    break;
-                };
-                vertices[k] = DVec3::new(node.position.x, node.position.y, node.position.z);
-            }
-            if is_ok {
-                triangles.push(MeshTriangle {
-                    vertices,
-                    source: element_index,
-                });
-            }
-        }
-        MeshQuery { triangles }
-    }
-
     /// Mounts an indexed triangle mesh (`triangles` index into `vertices`),
     /// without duplicating the vertex array; the caller-side index is the
     /// triangle position.
@@ -382,16 +354,14 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_mounted_query_keeps_the_element_order() {
-        let mut a_mesh = Mesh::new();
-        for (i, (x, y, z)) in [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
-            .iter()
-            .enumerate()
-        {
-            a_mesh.add_node(rcad_mesh::Node::new(i as u64 + 1, *x, *y, *z));
-        }
-        a_mesh.add_element(rcad_mesh::Element::new(7, ElementType::Triangle3, vec![1, 2, 3]));
-        let mut a_query = MeshQuery::new(&a_mesh);
+    fn an_indexed_query_keeps_the_triangle_order() {
+        let vertices = vec![
+            DVec3::new(0.0, 0.0, 0.0),
+            DVec3::new(1.0, 0.0, 0.0),
+            DVec3::new(0.0, 1.0, 0.0),
+        ];
+        let triangles = [[0u32, 1, 2]];
+        let mut a_query = MeshQuery::from_indexed(vertices, &triangles);
         assert_eq!(a_query.triangle_count(), 1);
         assert_eq!(a_query.source_of(0), 0);
         let (a_distance, _) = a_query

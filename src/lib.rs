@@ -119,11 +119,6 @@ pub mod direct_edit;
 // crate `rcad-io-step` (the product-interop family, the healing facade, and
 // the Body-facing STEP/OBJ doors). rcad-core no longer depends on rocct-step.
 
-/// The shared mesh data model (rcad-mesh), behind the facade.
-pub mod mesh {
-    pub use rcad_mesh::*;
-}
-
 /// Surface-domain operations on `Body` (the surface-body architecture card,
 /// wave 1): thicken and its wave-1 successors.
 mod surface;
@@ -940,8 +935,8 @@ pub enum GeometryError {
 
 pub type Result<T> = std::result::Result<T, GeometryError>;
 
-/// The mesh-conversion walks (the B-rep/poly triangulation -> CAE mesh
-/// bridges; the sanctioned spelling of the occt::mesh_convert paths).
+/// The neutral triangle-mesh query entries (ray/nearest over the display
+/// mesh; the sanctioned spelling of the occt::mesh_convert paths).
 pub use occt::mesh_convert;
 
 /// The PMI anchor walk helpers (edge endpoint pair / face boundary
@@ -1801,25 +1796,6 @@ impl Body {
                 .expect("the solidcore linear door");
         }
         0.0
-    }
-
-    /// The body as a CAE surface mesh ([`rcad_mesh::Mesh`], triangles with
-    /// globally position-deduplicated nodes — the manifold form the volume
-    /// meshers key on). The OCCT arm walks the mounted triangulation pool
-    /// ([`crate::occt::mesh_convert::brep_surface_mesh`]'s policy); the
-    /// Thrivima arm tessellates then applies the same dedupe.
-    pub fn surface_mesh(&self) -> rcad_mesh::Mesh {
-        if self.is_occt_rust() {
-            let payload = crate::repr::lock_occt_rust(self);
-            let (nodes, indices) = crate::occt_payload::thrivima_tessellate(
-                &payload,
-                TessellationOptions::default().deflection,
-                TessellationOptions::default().angle,
-            )
-            .unwrap_or_else(|e| panic!("the thrivima surface mesh: {e}"));
-            return crate::mesh_convert::mesh_from_triangles(&nodes, &indices);
-        }
-        crate::mesh_convert::surface_mesh(self)
     }
 
     /// The live faces of the shape (`face_bodies`), each adopted into its own
@@ -3041,8 +3017,8 @@ impl Body {
             return soup.inertia_about_centroid();
         }
         // The Thrivima arm: the same divergence-theorem integral the soup
-        // backend runs, over the body's own triangulation (the surface_mesh
-        // door — the exact form at the mesher's deflection).
+        // backend runs, over the body's own display triangulation (the exact
+        // form at the mesher's deflection).
         if self.is_occt_rust() {
             let soup = self.triangulated_soup();
             return soup.inertia_about_centroid();
@@ -3512,15 +3488,23 @@ impl Body {
         crate::solidcore::boundary_patch_solidcore(segments)
     }
 
-    /// Build the solidcore reconstruction shell from a neutral
-    /// [`ReconstructionModel`](crate::mesh::ReconstructionModel): one
-    /// trimmed face per region, sewn into a shell (see
-    /// `solidcore::reconstruct_shell`; the OCCT twin is the document
-    /// layer's `build_reconstruction_brep`).
-    pub fn solidcore_reconstruct_shell(
-        model: &crate::mesh::ReconstructionModel,
+    /// Build one solidcore trimmed surface patch face from a neutral
+    /// analytic surface and boundary loops: a plane through planar-face
+    /// trimming (nested loops are voids), a cylinder or sphere patch through
+    /// surface trimming over the analytic surface. The curved forms take a
+    /// simply connected outer loop.
+    pub fn solidcore_surface_patch(
+        surface: &crate::geom_math::Surface3,
+        loops: &[Vec<DVec3>],
     ) -> Result<Body> {
-        crate::solidcore::reconstruct_shell(model)
+        crate::solidcore::surface_patch_solidcore(surface, loops)
+    }
+
+    /// Sew solidcore surface bodies into one shell (the reconstruction
+    /// write-back's shell assembly; mirrors `Body::knit` without the record
+    /// round-trip so chord-trimmed curved patches stay valid).
+    pub fn solidcore_sew_shell(bodies: &[Body]) -> Result<Body> {
+        crate::solidcore::sew_shell_solidcore(bodies)
     }
 
     /// THIS solidcore face's plane normal when the face is planar

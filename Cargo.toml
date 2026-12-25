@@ -73,7 +73,6 @@ occt-convert = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "m
 occt-hlr = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
 occt-approx = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
 occt-geomfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
-rcad-mesh = { path = "../rcad-mesh" }
 glam = { version = "0.29", features = ["serde"] }
 # 形态 A (2026-12-10): rocct-step (the TKDESTEP engine) moved out — the STEP
 # compat layer is the sibling crate rcad-io-step, which depends on this crate.

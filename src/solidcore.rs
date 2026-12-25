@@ -5977,15 +5977,12 @@ pub fn boundary_patch_solidcore(
 }
 
 // ---------------------------------------------------------------------------
-// The reconstruction write-back's solidcore arm (ReconstructFeature): the
-// C1b-form leak family's last station (6bf pinned it answering an OCCT body
-// on a solidcore document). One trimmed face per region — planes through
-// `SmApiCreatePlanarFaces` (nested loops are voids), cylinder and sphere
-// patches through `SmApiTrimSurfaceWith3dCurves` over the analytic surface —
-// sewn into a single shell (`stitch::sew`, the knit door's own chain).
+// Neutral analytic-surface patches and shell sewing (the reconstruction
+// write-back's solidcore arm): the RE contract types live outside the geometry
+// boundary, so this arm takes neutral geom_math surfaces + boundary loops.
 // ---------------------------------------------------------------------------
 
-/// One straight-edged loop of a reconstructed face as solidcore line curves.
+/// One straight-edged loop of a surface patch as solidcore line curves.
 fn loop_line_curves(points: &[glam::DVec3]) -> Result<Vec<solidcore::curve::curve::Curve>, String> {
     use solidcore::curve::line::Line;
     if points.len() < 3 {
@@ -6008,7 +6005,7 @@ fn loop_line_curves(points: &[glam::DVec3]) -> Result<Vec<solidcore::curve::curv
 }
 
 /// The unit normal of a 3D polygon by Newell's method (the pole axis of a
-/// sphere patch — the OCCT twin's [`loop_normal`] form).
+/// sphere patch).
 fn loop_normal(points: &[glam::DVec3]) -> glam::DVec3 {
     let mut normal = glam::DVec3::ZERO;
     for i in 0..points.len() {
@@ -6032,46 +6029,42 @@ fn axis_perpendicular(axis: glam::DVec3) -> glam::DVec3 {
     (pick - pick.dot(axis) * axis).normalize_or_zero()
 }
 
-/// One reconstructed face as a standalone one-face Brep of the solidcore
-/// kernel: a plane through `SmApiCreatePlanarFaces` (all its loops at once
-/// — nested loops are voids), a cylinder/sphere patch through
-/// `SmApiTrimSurfaceWith3dCurves` over the analytic surface. The curved
-/// faces take a simply connected loop (the OCCT twin's contract: a cylinder
-/// band's two rims cannot be one face's outer and inner wire).
-fn reconstructed_face_solidcore(
+/// One analytic-surface patch face as a standalone one-face Brep of the
+/// solidcore kernel: a plane through `SmApiCreatePlanarFaces` (all loops at
+/// once — nested loops are voids), a cylinder/sphere patch through
+/// `SmApiTrimSurfaceWith3dCurves` over the analytic surface. The curved faces
+/// take a simply connected loop.
+fn surface_patch_brep(
     k: &mut Kernel,
-    face: &crate::mesh::ReconstructedFace,
+    surface: &crate::geom_math::Surface3,
+    loops: &[Vec<glam::DVec3>],
 ) -> Result<solidcore::Brep, String> {
-    use crate::mesh::Primitive;
+    use crate::geom_math::Surface3;
     use solidcore::geom::vector3d::Vec3;
-    let outer = face
-        .loops
+    let outer = loops
         .first()
         .ok_or_else(|| "no boundary loop".to_string())?;
-    match &face.primitive {
-        Primitive::Plane { .. } => {
+    match surface {
+        Surface3::Plane { .. } => {
             let mut curves = Vec::new();
-            for lp in &face.loops {
+            for lp in loops {
                 curves.extend(loop_line_curves(lp)?);
             }
             solidcore::primitive::api_trim_ops::create_planar_faces(k, &curves)
                 .map_err(|e| format!("plane: {e}"))
         }
-        Primitive::Cylinder {
-            axis_point,
-            axis_dir,
-            radius,
-        } => {
-            if face.loops.len() != 1 {
+        Surface3::Cylinder(c) => {
+            let (origin, axis, radius) = (&c.origin, &c.axis, &c.radius);
+            if loops.len() != 1 {
                 return Err(format!(
                     "a cylinder/sphere face must be simply connected, got {} boundary loops (split the band along a generator first)",
-                    face.loops.len()
+                    loops.len()
                 ));
             }
             if !radius.is_finite() || *radius <= 0.0 {
                 return Err(format!("cylinder radius must be positive, got {radius}"));
             }
-            let axis = axis_dir.normalize_or_zero();
+            let axis = axis.normalize_or_zero();
             if axis.length_squared() < 1e-24 {
                 return Err("the cylinder axis has no length".to_string());
             }
@@ -6079,7 +6072,7 @@ fn reconstructed_face_solidcore(
             let y = axis.cross(x);
             let cone = solidcore::surface::cone::p1::Cone::new_cylinder_unbounded(
                 k,
-                Point3::new(axis_point.x, axis_point.y, axis_point.z),
+                Point3::new(origin.x, origin.y, origin.z),
                 Vec3::new(x.x, x.y, x.z),
                 Vec3::new(y.x, y.y, y.z),
                 *radius,
@@ -6098,11 +6091,12 @@ fn reconstructed_face_solidcore(
             )
             .map_err(|e| format!("cylinder trim: {e}"))
         }
-        Primitive::Sphere { center, radius } => {
-            if face.loops.len() != 1 {
+        Surface3::Sphere(s) => {
+            let (center, radius) = (&s.center, &s.radius);
+            if loops.len() != 1 {
                 return Err(format!(
                     "a cylinder/sphere face must be simply connected, got {} boundary loops (split the band along a generator first)",
-                    face.loops.len()
+                    loops.len()
                 ));
             }
             if !radius.is_finite() || *radius <= 0.0 {
@@ -6113,8 +6107,7 @@ fn reconstructed_face_solidcore(
             // from both poles, and put the seam (u = 0) on the far side
             // (`x = -c`) so the patch spans no seam: a pole inside the
             // patch or a seam through it makes the trim edges carry no
-            // B-spline record (the crate's record contract refuses them —
-            // the 6bh sphere refusal).
+            // B-spline record (the crate's record contract refuses them).
             let c = loop_normal(outer);
             let axis = axis_perpendicular(c);
             let x = -c;
@@ -6141,43 +6134,48 @@ fn reconstructed_face_solidcore(
             )
             .map_err(|e| format!("sphere trim: {e}"))
         }
+        _ => Err("unsupported surface patch kind (plane, cylinder, sphere)".to_string()),
     }
 }
 
-/// The solidcore reconstruction shell: one trimmed face per region, sewn
-/// into a single shell — the OCCT twin is `build_reconstruction_brep`
-/// (document layer). An empty model refuses (the twin's "the reconstruction
-/// carries no face"); an open scan answers an open shell (the sewn faces'
-/// free boundary edges stay).
-pub fn reconstruct_shell(
-    model: &crate::mesh::ReconstructionModel,
+/// Build one solidcore trimmed surface patch face from a neutral analytic
+/// surface and boundary loops.
+pub fn surface_patch_solidcore(
+    surface: &crate::geom_math::Surface3,
+    loops: &[Vec<glam::DVec3>],
 ) -> Result<Body, crate::GeometryError> {
-    if model.faces.is_empty() {
+    let mut k = kernel();
+    let brep = surface_patch_brep(&mut k, surface, loops)
+        .map_err(|e| crate::GeometryError::Failed(format!("solidcore surface patch: {e}")))?;
+    Ok(from_brep(brep))
+}
+
+/// Sew solidcore surface bodies into one shell (the reconstruction
+/// write-back's shell assembly; mirrors `Body::knit` without the record
+/// round-trip so chord-trimmed curved patches stay valid).
+pub fn sew_shell_solidcore(bodies: &[Body]) -> Result<Body, crate::GeometryError> {
+    if bodies.is_empty() {
         return Err(crate::GeometryError::Failed(
-            "the reconstruction carries no face".into(),
+            "solidcore sew shell: no faces".into(),
         ));
     }
-    let mut k = kernel();
-    let mut ops: Vec<solidcore_ops::body::Body> = Vec::with_capacity(model.faces.len());
-    for face in &model.faces {
-        let brep = reconstructed_face_solidcore(&mut k, face)
-            .map_err(|e| crate::GeometryError::Failed(format!("face {}: {e}", face.label)))?;
+    let mut ops: Vec<solidcore_ops::body::Body> = Vec::with_capacity(bodies.len());
+    for b in bodies {
+        let brep = {
+            let guard = crate::repr::lock_solidcore(b);
+            clone_operand(&guard)
+                .map_err(|e| crate::GeometryError::Failed(format!("solidcore sew operand: {e}")))?
+        };
         ops.push(solidcore_ops::body::Body::from_kernel(brep));
     }
     let refs: Vec<&solidcore_ops::body::Body> = ops.iter().collect();
     let sewn = solidcore_ops::stitch::sew(&refs, 1.0e-7)
-        .map_err(|e| crate::GeometryError::Failed(format!("solidcore reconstruct: sew: {e}")))?;
-    // The sewn body's brep itself — no record round-trip: `to_record` ->
-    // `to_kernel_body` refuses an edge tolerance over the crate's record
-    // limit (1.0), which a chord-trimmed sphere patch's projection
-    // tolerance (r (1 - cos half-span)) exceeds while trim + sew answer
-    // the brep cleanly. The standing clone is the crate's own brep copy
-    // (the surface doors' `clone_standing_for_self`).
+        .map_err(|e| crate::GeometryError::Failed(format!("solidcore sew shell: {e}")))?;
     let brep = {
         let guard = sewn.body.kernel();
         guard
             .clone_standing_for_self()
-            .map_err(|e| crate::GeometryError::Failed(format!("reconstruct: copy: {e}")))?
+            .map_err(|e| crate::GeometryError::Failed(format!("solidcore sew shell: copy: {e}")))?
     };
     Ok(from_brep(brep))
 }

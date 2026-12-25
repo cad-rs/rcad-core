@@ -8,23 +8,17 @@ backends.
 `Body::with_backend` dispatch seam), the neutral geometry/topology vocabulary,
 native geometry math, display tessellation helpers, and the backend payloads.
 
-## Dependencies inside the rcad workspace
+## Standalone build
 
-The crate is consumed as a git submodule at `rcad/libs/rcad-core`. Until
-`rcad-mesh` is split into its own repository, the manifest resolves it as a
-sibling path (`../rcad-mesh`), so the working tree expects the `rcad`
-workspace layout:
+`rcad-core` has no sibling-crate path dependencies: it is the geometry
+boundary only (geometry/topology, backends, and neutral display
+triangulation in `rcad_core::display_mesh`). The FEA mesh data model and
+reverse-engineering contract live in `rcad-mesh`; the geometry-to-FEA mesh
+bridge lives in `rcad-io`; STEP exchange lives in `rcad-io-step`.
 
+Build/test standalone or from the `rcad` workspace:
+
+```text
+cargo check -p rcad-core --tests
+cargo test -p rcad-core --lib
 ```
-rcad/
-├── libs/
-│   ├── rcad-core/      (this repository, submodule)
-│   └── rcad-mesh/
-```
-
-The STEP round-trip and TKSTEP oracle tests live in `rcad-io-step` (which
-regularly depends on `rcad-core`), so `rcad-core` carries no dev dependency on
-it.
-
-Build/test from the containing `rcad` workspace:
-`cargo check -p rcad-core --tests` and `cargo test -p rcad-core --lib`.

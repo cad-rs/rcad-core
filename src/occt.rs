@@ -25,9 +25,8 @@ use glam::DVec3;
 #[path = "brep_graph.rs"]
 pub mod brep_graph;
 
-/// The B-rep/triangulation -> Mesh converters and the BVH mesh query
-/// (moved from rcad-mesh, 2026-12-11): B-类 — they read the kernel
-/// triangulation pool and the kernel BVH.
+/// The neutral triangle-set ray/nearest query (no FEA mesh model; the
+/// display-mesh picking path mounts indexed triangles directly).
 #[path = "mesh_convert/mod.rs"]
 pub mod mesh_convert;
 
