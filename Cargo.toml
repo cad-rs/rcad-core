@@ -1,0 +1,90 @@
+[package]
+name = "rcad-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Geometry boundary of RCAD Pro: the neutral Body/GeometryError facade above the OCCT/Thrivima, SolidCore and soup backends"
+repository = "https://github.com/cad-rs/rcad-core"
+
+[dependencies]
+# The second backend (SolidCore, the SMLib Rust port — upstream main branch,
+# Cargo.lock pins the rev): the repr third arm + the solidcore adapter door.
+# The chain stays OCCT 1:1; this dep is rcad-core's own second-arm surface.
+# main moved past 1.0.1 (fixes promoted to defaults, sweeps split into the
+# solidcore-sweep crate behind the same module paths — 2026-12-12 pivot).
+solidcore = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The crate's own native STEP writer (same git source, the step-export
+# member): the real ISO-10303-21 form for the solidcore bodies —
+# `brep_to_model` + `write` (AP203), unsupported geometry an honest
+# ExportError, never a silent approximation (the writer's contract).
+solidcore-step-export = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The ops layer (same git source, the ops member): the sanctioned feeding
+# chain of the exact hidden-line run — `body::Body::from_kernel` +
+# `Body::to_record` (the solidcore-convert round trip with its check) +
+# `hlr::prepare`/`hidden_lines` over the record. The kernel-level
+# `solidcore::hlr` consumes its own portable record form and has no
+# kernel-Brep conversion of its own; ops is the layer applications feed.
+solidcore-ops = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The record data types the ops::hlr drawing answers (Seg2/Vec3 — already
+# in the tree through solidcore-step-export; named directly for the
+# outline bridge's flatten).
+solidcore-record = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The one record <-> kernel conversion layer (same git source, the convert
+# member): the outbound direction of the ops feeding chain —
+# `brep::to_kernel_body` rebuilds the kernel Brep from the record an ops
+# operation produced (the draft door's result leg, checked form).
+solidcore-convert = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The mesh reconstruction member: a welded triangle soup back to a closed
+# B-rep (the STL/3MF import door's engine — no OCCT-side twin, the
+# solidcore kernel's own capability).
+solidcore-meshfit = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The kernel-free cage symmetry maths (cad-geom member, same git source):
+# `MirrorPlane` + `cage_symmetry::mirrored` for the form make-symmetric door.
+cad-geom = { git = "https://github.com/tangency-labs/solidcore", branch = "main" }
+# The third-party OCCT port taking over as the backend engine (the
+# coexistence migration): the kernel_compat shell and the OCCT-arm
+# operations build over these. Only the crates named directly are listed;
+# the transitive occt-* crates resolve from the same git source.
+occt-gp = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-math = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-prim = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-bop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-brepfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-brepbuilder = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-brepbuilder2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-gprop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-extrema = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-extrema2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-classify = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-check = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-fillet = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-offset = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-sewing = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-shapefix = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-mesh = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-io = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-shapediff = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-bspl = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-geom = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-brepadaptor = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-topo = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-bnd = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-convert = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-hlr = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-approx = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+occt-geomfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main" }
+rcad-mesh = { path = "../rcad-mesh" }
+glam = { version = "0.29", features = ["serde"] }
+# 形态 A (2026-12-10): rocct-step (the TKDESTEP engine) moved out — the STEP
+# compat layer is the sibling crate rcad-io-step, which depends on this crate.
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
+
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+# 形态 A: the STEP round-trip/assembly tests ride the sibling compat layer
+# (legal dev-cycle: rcad-io-step regular-depends on rcad-core).
+rcad-io-step = { path = "../rcad-io-step" }
