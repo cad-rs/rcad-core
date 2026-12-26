@@ -13,7 +13,7 @@
 //! backend work; the Thrivima arms answer `BackendUnsupported` until
 //! their engines land (the gap ledger).
 
-use glam::{DVec2, DVec3};
+use glam::DVec3;
 
 use crate::Body;
 
@@ -101,18 +101,6 @@ fn rust_has_geometry(roots: &[occt_topo::Shape]) -> bool {
             .iter()
             .any(|k| *k == crate::topology::TopoKind::Face)
     })
-}
-
-fn rust_face_occurrence_count(roots: &[occt_topo::Shape]) -> usize {
-    roots
-        .iter()
-        .map(|r| {
-            crate::thrivima_bridge::walk_shape_kinds(r)
-                .iter()
-                .filter(|k| **k == crate::topology::TopoKind::Face)
-                .count()
-        })
-        .sum()
 }
 
 impl Body {

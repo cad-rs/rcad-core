@@ -115,9 +115,9 @@ pub mod dxf;
 /// `docs/direct-modeling-product-layer-20261214.md`.
 pub mod direct_edit;
 
-// 形态 A (2026-12-10): the STEP exchange compat layer moved to the sibling
-// crate `rcad-io-step` (the product-interop family, the healing facade, and
-// the Body-facing STEP/OBJ doors). rcad-core no longer depends on rocct-step.
+// The STEP exchange compat layer lives in the sibling crate `rcad-io-step`
+// (the product-interop family, the healing facade, and the Body-facing
+// STEP/OBJ doors).
 
 /// Surface-domain operations on `Body` (the surface-body architecture card,
 /// wave 1): thicken and its wave-1 successors.
@@ -1195,7 +1195,7 @@ impl Body {
                     "box axes: the frame axes must be non-zero and orthogonal".into(),
                 ));
             }
-            let mut body = Self::thrivima_box(width, height, depth)?;
+            let body = Self::thrivima_box(width, height, depth)?;
             body.apply_transform(glam::DAffine3::from_mat3_translation(
                 glam::DMat3::from_cols(x, y, z),
                 origin,
@@ -2250,10 +2250,8 @@ impl Body {
     }
 
     /// Whole-shape validity — OCCT `BRepCheck_Analyzer::IsValid` over the
-    /// body's root shape ([`analyze_brep_valid`]). `None` = no analyzer lane
-    /// on this representation (the solidcore backend today, and soups).
-    ///
-    /// [`analyze_brep_valid`]: rocct_algo::topalgo::brep_check::brep_check_analyzer::analyze_brep_valid
+    /// body's root shape. `None` = no analyzer lane on this representation
+    /// (the SolidCore backend today, and soups).
     pub fn is_valid(&self) -> Option<bool> {
         if self.is_occt_rust() {
             let payload = crate::repr::lock_occt_rust(self);
@@ -2508,7 +2506,7 @@ impl Body {
             crate::repr::ShapeRepr::SolidCore(brep) => {
                 f(&crate::backend_ops::SolidCoreBackend::new(brep))
             }
-            crate::repr::ShapeRepr::Soup(soup) => f(&crate::backend_ops::SoupBackend::new(soup)),
+            crate::repr::ShapeRepr::Soup(_) => f(&crate::backend_ops::SoupBackend),
         }
     }
 
@@ -3074,9 +3072,9 @@ impl Body {
         }
     }
 
-    // 形态 A (2026-12-10): the STEP doors (`export_step_string` /
-    // `import_step_string`) moved to `rcad_io_step` as free functions.
-    // `import_occt_ascii_string` stays — it rides rocct-brep, not rocct-step.
+    // The STEP doors (`export_step_string` / `import_step_string`) live in
+    // `rcad_io_step` as free functions; `import_occt_ascii_string` stays on
+    // the neutral OCCT ASCII reader door.
 
     /// A solid box on the SolidCore backend (the second kernel): the same
     /// corner-at-origin semantics as [`Body::box_solid`], constructed by
@@ -5336,48 +5334,9 @@ impl Body {
             ));
         }
         guard("extrude profile surface", || {
-            let profile: Vec<ProfileSegment> = profile.to_vec();
-            let profile = profile.as_slice();
             let offset = dir * depth;
-            let shifted: Vec<ProfileSegment> = profile
-                .iter()
-                .map(|seg| -> Result<ProfileSegment> {
-                    Ok(match seg {
-                        ProfileSegment::Line { p0, p1 } => ProfileSegment::Line {
-                            p0: *p0 + offset,
-                            p1: *p1 + offset,
-                        },
-                        ProfileSegment::Arc {
-                            p0,
-                            p1,
-                            center,
-                            normal,
-                            x_dir,
-                            y_dir,
-                            radius,
-                            t0,
-                            t1,
-                        } => ProfileSegment::Arc {
-                            p0: *p0 + offset,
-                            p1: *p1 + offset,
-                            center: *center + offset,
-                            normal: *normal,
-                            x_dir: *x_dir,
-                            y_dir: *y_dir,
-                            radius: *radius,
-                            t0: *t0,
-                            t1: *t1,
-                        },
-                        ProfileSegment::Spline { curve } => {
-                            let mut shifted = curve.clone();
-                            for c in &mut shifted.control_points {
-                                *c += offset;
-                            }
-                            ProfileSegment::Spline { curve: shifted }
-                        }
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let shifted: Vec<ProfileSegment> =
+                profile.iter().map(|seg| seg.translated(offset)).collect();
             let base = Body::thrivima_wire_body(profile)?;
             let top = Body::thrivima_wire_body(&shifted)?;
             Body::loft(&[base, top], true, false)
@@ -5909,7 +5868,7 @@ impl Body {
         if self.is_occt_rust() {
             // The Thrivima arm: the transform on a deep clone (the moved
             // roots replace the slots — the value-semantics form).
-            let mut placed = self.deep_clone();
+            let placed = self.deep_clone();
             placed.apply_transform(transform);
             return Ok(placed);
         }
@@ -5931,25 +5890,6 @@ impl Body {
 // pure math types (no topology, no B-rep) — the shared geometry language,
 // not the backend.
 // ---------------------------------------------------------------------------
-/// The plane of a planar polygon: the first point as origin, the normal
-/// from the first non-collinear vertex pair (`None` when every triple is
-/// collinear).
-fn polygon_plane(poly: &[DVec3]) -> Option<(DVec3, DVec3)> {
-    let origin = poly[0];
-    for k in 1..poly.len().saturating_sub(1) {
-        let u = poly[k] - origin;
-        for l in (k + 1)..poly.len() {
-            let n = u.cross(poly[l] - origin);
-            let len = n.length();
-            if len > 1e-9 {
-                return Some((origin, n / len));
-            }
-        }
-    }
-    None
-}
-
-
 // ---------------------------------------------------------------------------
 // 2D wire operations: the ChFi2d fillet/chamfer and BRepOffsetAPI_MakeOffset
 // facades. The backend APIs eat kernel edge handles, so each function builds
@@ -6056,7 +5996,7 @@ fn line_corner(
     (a0, a1): (DVec3, DVec3),
     (b0, b1): (DVec3, DVec3),
     plane_normal: DVec3,
-) -> Option<(DVec3, DVec3, DVec3, DVec3, DVec3, f64, f64)> {
+) -> Option<(DVec3, DVec3, DVec3, f64, f64)> {
     let n = plane_normal.normalize_or_zero();
     let da = (a1 - a0).normalize_or_zero();
     let db = (b1 - b0).normalize_or_zero();
@@ -6066,7 +6006,6 @@ fn line_corner(
     }
     let diff = b0 - a0;
     let ta = n.dot(diff.cross(db)) / denom;
-    let tb = n.dot(diff.cross(da)) / denom;
     let corner = a0 + da * ta;
     let tol = 1e-6;
     if point_segment_distance(corner, a0, a1) > tol
@@ -6074,20 +6013,19 @@ fn line_corner(
     {
         return None;
     }
-    let (ca, oa, la) = if (a0 - corner).length() <= (a1 - corner).length() {
-        (a0, a1, (a1 - a0).length())
+    let far_a = if (a0 - corner).length() <= (a1 - corner).length() {
+        a1
     } else {
-        (a1, a0, (a0 - a1).length())
+        a0
     };
-    let (cb, ob, lb) = if (b0 - corner).length() <= (b1 - corner).length() {
-        (b0, b1, (b1 - b0).length())
+    let far_b = if (b0 - corner).length() <= (b1 - corner).length() {
+        b1
     } else {
-        (b1, b0, (b0 - b1).length())
+        b0
     };
-    let _ = (ca, cb);
-    let ua = (oa - corner).normalize_or_zero();
-    let ub = (ob - corner).normalize_or_zero();
-    Some((corner, ua, ub, oa, ob, la, lb))
+    let ua = (far_a - corner).normalize_or_zero();
+    let ub = (far_b - corner).normalize_or_zero();
+    Some((corner, ua, ub, (a1 - a0).length(), (b1 - b0).length()))
 }
 
 /// The 2D fillet arc rounding the corner between two planar line edges,
@@ -6116,7 +6054,7 @@ pub fn fillet_2d(
                 "fillet: only line-line pairs are supported".into(),
             ));
         }
-        let (corner, ua, ub, oa, ob, la, lb) =
+        let (corner, ua, ub, la, lb) =
             line_corner((a0, a1), (b0, b1), plane_normal)
                 .ok_or_else(|| GeometryError::Failed("fillet: no solution".into()))?;
         let cos_t = ua.dot(ub).clamp(-1.0, 1.0);
@@ -6196,7 +6134,7 @@ pub fn chamfer_2d(e1: &WireEdge, e2: &WireEdge, dist1: f64, dist2: f64) -> Resul
             ));
         }
         let plane_normal = (a1 - a0).cross(b1 - b0).normalize_or_zero();
-        let (corner, ua, ub, _oa, _ob, la, lb) =
+        let (corner, ua, ub, la, lb) =
             line_corner((a0, a1), (b0, b1), plane_normal)
                 .ok_or_else(|| GeometryError::Failed("chamfer: no solution".into()))?;
         if dist1 > la + 1e-6 || dist2 > lb + 1e-6 {
@@ -6504,7 +6442,7 @@ mod bbox_tests {
         let body = Body::box_solid(2.0, 2.0, 2.0).unwrap();
         let (a, b) = body.first_edge_endpoints().expect("box carries edges");
         let out = body.chamfer_3d(0.5, &[(a, b)]).expect("chamfer builds");
-        let v0 = body.volume();
+        let _v0 = body.volume();
         let v1 = out.volume();
         // The stored-plane parametrization fix: a 2-box's single vertical
         // edge at d = 0.5 removes d^2/2 * h = 0.25, answering 7.75 exactly.
@@ -6620,10 +6558,7 @@ mod spline_tests {
             .collect();
         let curve = super::spline_curve(&pts, None, false, None, true, 1e-6)
             .expect("spline curve");
-        let eval = |t: f64| -> DVec3 {
-            use crate::geom_math::CurveEval;
-            curve.point_at(t)
-        };
+        let eval = |t: f64| -> DVec3 { curve.point_at(t) };
         // OCCT BuildParameters: the interpolation parameters are cumulative
         // chord lengths, so evaluate at exactly those.
         let mut params = vec![0.0];

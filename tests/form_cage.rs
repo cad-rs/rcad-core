@@ -127,7 +127,6 @@ fn topology_edits_split_edges_faces_and_vertices() {
 }
 
 #[test]
-#[test]
 fn prototype_tools_transform_pull_project_and_report() {
     let cage = box_cage();
     // Transform: scale 2 about the origin, then translate +10 in x.
@@ -198,7 +197,6 @@ fn prototype_tools_transform_pull_project_and_report() {
 }
 
 #[test]
-#[test]
 fn matching_a_cage_aligns_centroid_or_bbox() {
     let target = box_cage();
     let mut reference = box_cage();
@@ -226,7 +224,6 @@ fn matching_a_cage_aligns_centroid_or_bbox() {
     assert!(Body::solidcore_form_cage_match(&empty, &reference, rcad_core::solidcore::FormMatchMode::Translation).is_err());
 }
 
-#[test]
 #[test]
 fn blending_and_repairing_a_cage() {
     let a = box_cage();

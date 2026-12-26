@@ -7,15 +7,8 @@
 //! the kernel TShape builders); nothing here re-implements a translated OCCT
 //! algorithm.
 
+use crate::geom_math::{CurveEval, Surface3};
 use glam::DVec3;
-use crate::geom_math::{Circle3, Curve3, CurveEval, Line3, Plane, Surface3};
-
-/// Product-layer underflow guard for length comparisons (rcad-core is exempt
-/// from the parity tolerance discipline; the value is a plain numerical
-/// zero-length guard for the product doors).
-pub(crate) const TOLERANCE_LEN_MIN: f64 = 1e-12;
-/// Product-layer underflow guard for squared-vector comparisons.
-pub(crate) const TOLERANCE_VEC_SQ_MIN: f64 = 1e-24;
 
 /// One segment of a closed planar profile.
 #[derive(Debug, Clone)]
@@ -106,6 +99,45 @@ impl ProfileSegment {
             ProfileSegment::Line { p1, .. } => *p1,
             ProfileSegment::Arc { p1, .. } => *p1,
             ProfileSegment::Spline { curve } => curve.point_at(curve.default_domain()[1]),
+        }
+    }
+
+    /// The segment shifted by `offset`; the arc's parameter range is
+    /// unchanged.
+    pub fn translated(&self, offset: DVec3) -> Self {
+        match self {
+            ProfileSegment::Line { p0, p1 } => ProfileSegment::Line {
+                p0: *p0 + offset,
+                p1: *p1 + offset,
+            },
+            ProfileSegment::Arc {
+                p0,
+                p1,
+                center,
+                normal,
+                x_dir,
+                y_dir,
+                radius,
+                t0,
+                t1,
+            } => ProfileSegment::Arc {
+                p0: *p0 + offset,
+                p1: *p1 + offset,
+                center: *center + offset,
+                normal: *normal,
+                x_dir: *x_dir,
+                y_dir: *y_dir,
+                radius: *radius,
+                t0: *t0,
+                t1: *t1,
+            },
+            ProfileSegment::Spline { curve } => {
+                let mut shifted = curve.clone();
+                for c in &mut shifted.control_points {
+                    *c += offset;
+                }
+                ProfileSegment::Spline { curve: shifted }
+            }
         }
     }
 }

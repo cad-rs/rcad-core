@@ -258,7 +258,6 @@ fn pcurve_on_surface_value(
     let c2 = occt_geom::adaptor2d::Geom2dAdaptorCurve::new(pcurve).ok()?;
     let sa = occt_geom::adaptor_surface::GeomAdaptorSurface::new(surface).ok()?;
     let composed = CurveOnSurface::new(Curve2dAdaptor::from(c2), SurfaceAdaptor::from(sa)).ok()?;
-    let range = [composed.first_parameter(), composed.last_parameter()];
     match composed.get_type() {
         occt_geom::adaptor::CurveType::Line => {
             let lin = composed.line().ok()?;
@@ -1128,9 +1127,9 @@ pub fn polygon_wire(pts: &[DVec3], close: bool) -> crate::Result<occt_topo::Wire
 /// form — the mirror of `profile_features::extrude_profile_solid`'s wire
 /// conventions: a clockwise-authored arc carries its sense in the circle's
 /// axis (normal + y_dir flip, the range re-increasing) and every closed
-/// single-arc profile is one closed circular edge. Spline segments have no
-/// Thrivima lowering yet (the gap ledger: the rocct BSpline → occt BSpline
-/// pole transplant) — they refuse as `BackendUnsupported`.
+/// single-arc profile is one closed circular edge. Spline segments lower to
+/// OCCT BSpline edges (the curve's control points, weights and knots are
+/// carried over).
 pub fn wire_from_profile(profile: &[crate::profile_features::ProfileSegment]) -> crate::Result<occt_topo::Wire> {
     wire_from_profile_impl(profile, true)
 }
@@ -1180,7 +1179,7 @@ fn wire_from_profile_impl(
                 center,
                 normal,
                 x_dir,
-                y_dir,
+                y_dir: _,
                 radius,
                 t0,
                 t1,
@@ -1190,10 +1189,10 @@ fn wire_from_profile_impl(
                 // normalization: flip the axis sense (normal + y_dir) and
                 // negate the parameters so the range increases
                 // (point'(t) = center + r(cos t * x - sin t * y)).
-                let (normal, y_dir, t0, t1) = if *t1 < *t0 {
-                    (-*normal, -*y_dir, -*t0, -*t1)
+                let (normal, t0, t1) = if *t1 < *t0 {
+                    (-*normal, -*t0, -*t1)
                 } else {
-                    (*normal, *y_dir, *t0, *t1)
+                    (*normal, *t0, *t1)
                 };
                 let axes = occt_gp::Ax2::new(
                     occt_gp::Pnt::new(center.x, center.y, center.z),
@@ -1432,6 +1431,23 @@ pub fn face_classify_uv(
     } else {
         crate::PointClass::Out
     })
+}
+
+/// The trimmed pcurve of one edge on a face (the `Modification::new_curve2d`
+/// answer shared by the affine and offset lanes).
+pub fn trimmed_curve2d_on_face(
+    e: &occt_topo::Edge,
+    f: &occt_topo::Face,
+) -> occt_brepbuilder2::Result<Option<(Option<occt_geom::geom2d::HCurve2d>, f64)>> {
+    let tol = occt_topo::brep::tool::tolerance_edge(e);
+    let (base, fp, lp, _) = occt_topo::brep::tool::curve_on_surface(e, f);
+    let Some(base) = base else { return Ok(None) };
+    let trimmed: occt_geom::geom2d::HCurve2d = std::sync::Arc::new(
+        occt_geom::geom2d::Curve2d::Trimmed(occt_geom::geom2d::TrimmedCurve2d::new(
+            base, fp, lp, true, true,
+        )?),
+    );
+    Ok(Some((Some(trimmed), tol)))
 }
 
 /// Sample a 2D pcurve over `[first, last]` into parameter-space segments.

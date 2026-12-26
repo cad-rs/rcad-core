@@ -21,7 +21,7 @@ fn core_level_determinism() {
                     5.19,
                 )
                 .unwrap();
-                let mut tool = tool.deep_clone();
+                let tool = tool.deep_clone();
                 tool.apply_transform(glam::DAffine3::from_translation(
                     glam::DVec3::new(*x, *y, -1.0),
                 ));

@@ -4,10 +4,8 @@
 //! only dispatch seam. Adding kernel #N = one struct + one impl here, one
 //! storage arm in `ShapeRepr`, and the vocabulary never changes.
 
-use glam::DAffine3;
-
 use crate::backend::GeometryBackend;
-use crate::geom_value::{CurveValue, SurfaceValue};
+use crate::geom_value::SurfaceValue;
 
 /// The SolidCore arm (the SMLib port) over its own topology arena.
 pub struct SolidCoreBackend<'a> {
@@ -192,18 +190,9 @@ impl GeometryBackend for SolidCoreBackend<'_> {
 
 /// The triangle-soup arm: no topology, every topology read refuses
 /// structured (the honest form — a soup's faces are display triangles).
-pub struct SoupBackend<'a> {
-    #[allow(dead_code)]
-    soup: &'a crate::repr::TriangleSoup,
-}
+pub struct SoupBackend;
 
-impl<'a> SoupBackend<'a> {
-    pub fn new(soup: &'a crate::repr::TriangleSoup) -> Self {
-        Self { soup }
-    }
-}
-
-impl GeometryBackend for SoupBackend<'_> {
+impl GeometryBackend for SoupBackend {
     fn face_surface_value(
         &self,
         _index: usize,
@@ -378,8 +367,6 @@ pub(crate) fn surface_value_from_math(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     /// The dual-backend contract: the SAME neutral questions answer on
     /// BOTH arms — a box's face 0 is a world-placed plane and its face
     /// boundary lines are the 4 rim segments (the

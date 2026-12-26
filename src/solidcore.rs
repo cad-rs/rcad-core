@@ -3101,7 +3101,6 @@ pub fn fillet_variable_edges_on(
                     &solidcore::geom::extent1d::Extent1d::from_min_max(0.0, 1.0),
                 )
             }
-            Some([]) => unreachable!("matched above"),
         };
         laws.push(law);
     }
@@ -3292,7 +3291,7 @@ pub fn revolve_face_matches(
     world_normal: glam::DVec3,
 ) -> Result<(Vec<Option<usize>>, Option<usize>, Option<usize>), crate::GeometryError> {
     use solidcore::query::api_queries as sc_query;
-    use solidcore::surface::surface::p2::SurfaceKind;
+
     let axis = axis_dir.normalize_or_zero();
     if axis.length_squared() < 1e-24 {
         return Err(crate::GeometryError::Invalid(
@@ -3348,7 +3347,7 @@ pub fn revolve_face_matches(
     let half_turn = (angle_rad - std::f64::consts::PI).abs() <= 1.0e-9;
     let mut start = None;
     let mut end = None;
-    let mut k = kernel();
+    let k = kernel();
     for (fi, surface) in surfaces.iter().enumerate() {
         if claimed[fi] {
             continue;
@@ -4481,7 +4480,7 @@ pub fn split_faces_by_sheet_on(
         })?
     };
     let ops_body = solidcore_ops::body::Body::from_kernel(one);
-    let (record, order) = ops_body
+    let (_, order) = ops_body
         .to_record()
         .map_err(|e| crate::GeometryError::Failed(format!("split face by sheet: record: {e}")))?;
     let ops_sheet = solidcore_ops::body::Body::from_kernel(sheet_one);
@@ -4962,7 +4961,7 @@ pub fn sweep_curve_3d_solid(
     spine_points: &[glam::DVec3],
     cap_ends: bool,
 ) -> Result<Body, crate::GeometryError> {
-    use solidcore::curve::composite_curve::CompositeCurve;
+
     use solidcore::curve::curve::Curve;
     use solidcore::nurbs::b_spline_curve::p1::BSplineCurve;
     use solidcore::primitive::primitive_creation::SweepOptions;
@@ -5916,7 +5915,7 @@ pub fn patch_profiles_solidcore(
                 "patch needs a closed profile".into(),
             ));
         }
-        let mut k = kernel();
+        let k = kernel();
         curves.extend(profile_curves(&k, profile)?);
     }
     let mut k = kernel();
@@ -6279,7 +6278,7 @@ pub(crate) fn face_area_centroid_on(
         if ring3.len() < 3 {
             continue;
         }
-        let mut ring: Vec<(f64, f64)> = ring3
+        let ring: Vec<(f64, f64)> = ring3
             .iter()
             .map(|p| {
                 let rel = *p - plane_point;
@@ -11060,7 +11059,7 @@ fn form_body_from_cage(
 /// [`form_body_from_cage`] with authored cage edits (creases + control moves).
 fn form_body_from_cage_edits(
     mut points: Vec<::solidcore::Vec3>,
-    mut faces: Vec<Vec<usize>>,
+    faces: Vec<Vec<usize>>,
     levels: u32,
     edits: &FormCageEdits,
 ) -> Result<Body, crate::GeometryError> {

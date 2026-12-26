@@ -20,10 +20,6 @@
 //! of every input into one shell, stitching near-coincident edges and keeping
 //! each face's surface, 3D edge curves, and pcurve representations.
 
-use std::sync::{Arc, Mutex};
-
-use glam::DVec2;
-
 use crate::{
     guard, Body, GeometryError, ProfileSegment,
     Result,
@@ -37,7 +33,7 @@ fn reverse_faces_thrivima(
     body: &Body,
     face_indices: &[usize],
 ) -> Result<Body> {
-    use occt_topo::{Builder, Shape, ShapeEnum};
+    use occt_topo::Shape;
     let roots = body.thrivima_roots();
     let occ = body.occurrences()?;
     let selected: Option<std::collections::HashSet<usize>> = if face_indices.is_empty() {
@@ -710,7 +706,7 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{DVec2, DVec3};
+    use glam::DVec3;
 
     fn plate() -> Body {
         Body::planar_rect(
@@ -1468,7 +1464,7 @@ mod tests {
     #[test]
     fn offset_boolean_result_is_congruent() {
         let a = Body::box_solid(10.0, 10.0, 10.0).expect("a");
-        let mut b = Body::box_solid(10.0, 10.0, 10.0).expect("b");
+        let b = Body::box_solid(10.0, 10.0, 10.0).expect("b");
         b.apply_transform(glam::DAffine3::from_translation(glam::DVec3::new(5.0, 0.0, 0.0)));
         let u = a.boolean(&b, crate::BoolOp::Union).expect("union");
         let before = u.area();

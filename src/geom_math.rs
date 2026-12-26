@@ -1235,7 +1235,7 @@ impl IntoSix for (DVec3, DVec3, DVec3) {
 // Differential geometry
 // ---------------------------------------------------------------------------
 
-pub fn principal_curvatures(surface: &Surface3, u: f64, v: f64) -> (f64, f64) {
+pub fn principal_curvatures(surface: &Surface3, _u: f64, v: f64) -> (f64, f64) {
     match surface {
         Surface3::Plane(_) => (0.0, 0.0),
         Surface3::Cylinder(cyl) => (1.0 / cyl.radius, 0.0),

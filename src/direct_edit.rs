@@ -960,7 +960,7 @@ fn sphere_mid_surface(
             p1: DVec3::new(mid_radius, 0.0, 0.0),
         },
     ];
-    let mut sheet = if body.is_solidcore() {
+    let sheet = if body.is_solidcore() {
         Body::solidcore_revolve_profile_shell(
             &template_segments,
             DVec3::ZERO,
@@ -1143,7 +1143,7 @@ fn torus_mid_surface(
         };
         let rotation = glam::DAffine3::from_mat3(glam::DMat3::from_cols(x_axis, y_axis, axis));
         let transform = glam::DAffine3::from_translation(ta.center) * rotation;
-        let mut sheet = side;
+        let sheet = side;
         sheet.apply_transform(transform);
         let sheet_area = sheet.area();
         let want_area = full_torus_area(major, mid_minor);
@@ -1204,7 +1204,7 @@ fn torus_mid_surface(
         t0: 0.0,
         t1: std::f64::consts::TAU,
     }];
-    let mut sheet = if body.is_solidcore() {
+    let sheet = if body.is_solidcore() {
         Body::solidcore_revolve_profile_shell(&template_segments, DVec3::ZERO, DVec3::Z, span)?
     } else {
         Body::revolve_segments_surface(&template_segments, DVec3::ZERO, DVec3::Z, span)?
@@ -1565,7 +1565,7 @@ fn cone_mid_surface(
         };
         let rotation = glam::DAffine3::from_mat3(glam::DMat3::from_cols(x_axis, y_axis, axis));
         let transform = glam::DAffine3::from_translation(base_center) * rotation;
-        let mut sheet = side;
+        let sheet = side;
         sheet.apply_transform(transform);
         let sheet_area = sheet.area();
         let want_area = full_cone_lateral_area(mid_bottom, mid_top, height);
@@ -1615,7 +1615,7 @@ fn cone_mid_surface(
         DVec3::new(mid_bottom, 0.0, 0.0),
         DVec3::new(mid_top, 0.0, height),
     ];
-    let mut sheet = if body.is_solidcore() {
+    let sheet = if body.is_solidcore() {
         Body::solidcore_revolve_open_profile_shell(&template, DVec3::ZERO, DVec3::Z, span)?
     } else {
         Body::revolve_open_profile_surface(&template, DVec3::ZERO, DVec3::Z, span)?
@@ -1766,7 +1766,7 @@ fn cylinder_mid_surface(
         };
         let rotation = glam::DAffine3::from_mat3(glam::DMat3::from_cols(x_axis, y_axis, axis));
         let transform = glam::DAffine3::from_translation(base_center) * rotation;
-        let mut sheet = side;
+        let sheet = side;
         sheet.apply_transform(transform);
         let sheet_area = sheet.area();
         let want_area = tau * mid_radius * height;
@@ -1816,7 +1816,7 @@ fn cylinder_mid_surface(
         DVec3::new(mid_radius, 0.0, 0.0),
         DVec3::new(mid_radius, 0.0, height),
     ];
-    let mut sheet = if body.is_solidcore() {
+    let sheet = if body.is_solidcore() {
         Body::solidcore_revolve_open_profile_shell(&template, DVec3::ZERO, DVec3::Z, span)?
     } else {
         Body::revolve_open_profile_surface(&template, DVec3::ZERO, DVec3::Z, span)?
@@ -1919,7 +1919,7 @@ pub fn mid_surface_between_faces(
                     .into(),
             ));
         }
-        let mut sheet = fa.deep_clone();
+        let sheet = fa.deep_clone();
         sheet.apply_transform(glam::DAffine3::from_translation(normal_a * (d * 0.5)));
         return Ok(sheet);
     }
@@ -2023,7 +2023,7 @@ pub fn align_body(
         AlignAnchor::Max => mx[axis],
     };
     let delta = target - current;
-    let mut out = body.deep_clone();
+    let out = body.deep_clone();
     if delta.abs() > 1e-12 {
         let mut shift = DVec3::ZERO;
         shift[axis] = delta;
@@ -2856,13 +2856,6 @@ fn thrivima_imprint_edge(
             Ok(edge)
         }
     }
-}
-
-/// A large planar face covering the body's bounding box, centered on the
-/// plane through `origin` with normal `n` (the OCCT splitter/section tool).
-fn covering_plane_face(body: &Body, origin: DVec3, n: DVec3) -> Result<Body, GeometryError> {
-    let (origin_on_plane, u, v, radius) = covering_plane_frame(body, origin, n)?;
-    Body::planar_rect(origin_on_plane, u, v, -radius, radius, -radius, radius)
 }
 
 /// A split face must conserve the solid's volume and actually add a face.
@@ -4604,7 +4597,7 @@ mod tests {
                 p1: DVec3::new(inner, 0.0, 0.0),
             },
         ];
-        let mut body = if solidcore {
+        let body = if solidcore {
             Body::solidcore_revolve_profile(&segments, DVec3::ZERO, DVec3::Z, angle_rad)
                 .expect("solidcore partial annular sector")
         } else {

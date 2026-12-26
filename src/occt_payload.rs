@@ -476,7 +476,7 @@ pub fn thrivima_classify_point(
     use occt_classify::brep_class3d::SolidClassifier;
     let shape = compound_or_single(&payload.roots);
     let mut clsf = SolidClassifier::new(&shape).ok()?;
-    clsf.perform(&occt_gp::Pnt::new(p.x, p.y, p.z), 1.0e-7);
+    clsf.perform(&occt_gp::Pnt::new(p.x, p.y, p.z), 1.0e-7).ok()?;
     Some(match clsf.state() {
         occt_topo::State::In => crate::PointClass::In,
         occt_topo::State::On => crate::PointClass::On,

@@ -1,4 +1,3 @@
-use glam::DVec3;
 use rcad_core::Body;
 
 #[test]

@@ -265,7 +265,7 @@ fn refuse_unsupported_backend(body: &Body) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{DVec2, DVec3};
+    use glam::DVec3;
 
     /// The acceptance frame (drawing's canonical isometric).
     fn iso_frame() -> HlrViewFrame {

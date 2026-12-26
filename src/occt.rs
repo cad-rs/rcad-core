@@ -17,8 +17,8 @@ use crate::Body;
 use glam::DVec3;
 
 /// The product-layer graph-topology capability (the BRep adjacency /
-/// manifold wrapper re-hosted from rocct-kernel in round-46 batch E part 2;
-/// the OCCT BRepGraph.hxx port itself is a separate untranslated card).
+/// manifold wrapper; the OCCT BRepGraph.hxx port itself is a separate
+/// untranslated card).
 /// B-类: the build entries take the kernel form (`&BRep`), so the module
 /// lives behind this adapter door; the graph queries themselves answer
 /// neutral index data.
@@ -106,9 +106,8 @@ pub fn topology_dump_json(body: &Body) -> String {
 
 /// The exact shape-to-shape minimum distance between two bodies, with the
 /// closest points on both sides — the `measure.distance` tool's backend.
-/// B-类: the OCCT arm runs the `BRepExtrema_DistShapeShape` port
-/// (`rocct_algo::topalgo::brep_extrema::BRepExtremaDistShapeShape`) over the
-/// two kernel roots; the neutral answer stays on this struct.
+/// B-类: the OCCT arm runs the `BRepExtrema_DistShapeShape` equivalent over
+/// the two kernel roots; the neutral answer stays on this struct.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyPairDistance {
     /// The minimum distance, mm. Zero for touching or intersecting bodies.

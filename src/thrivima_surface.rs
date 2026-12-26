@@ -6,13 +6,10 @@
 use std::sync::Arc;
 
 use glam::DVec3;
-use occt_geom::geom2d::Curve2d;
-use occt_geom::{
-    BSplineCurve, Curve, GeomSurface, HCurve, HSurface, Surface, TrimmedCurve,
-};
+use occt_geom::{BSplineCurve, Curve, GeomSurface, HSurface, Surface, TrimmedCurve};
 use occt_gp::{Ax2, Dir, Pnt};
 use occt_topo::brep::tool as bt;
-use occt_topo::{Builder, Edge, Face, Orientation, Shape, ShapeEnum, Wire};
+use occt_topo::{Builder, Edge, Face, Shape, ShapeEnum, Wire};
 
 use crate::{Body, GeometryError, ProfileSegment, Result};
 
@@ -698,41 +695,7 @@ pub fn ruled_strip(
             ))
         }
     };
-    let offset = direction * distance;
-    let moved = match segment {
-        ProfileSegment::Line { p0, p1 } => ProfileSegment::Line {
-            p0: p0 + offset,
-            p1: p1 + offset,
-        },
-        ProfileSegment::Arc {
-            p0,
-            p1,
-            center,
-            normal,
-            x_dir,
-            y_dir,
-            radius,
-            t0,
-            t1,
-        } => ProfileSegment::Arc {
-            p0: p0 + offset,
-            p1: p1 + offset,
-            center: center + offset,
-            normal,
-            x_dir,
-            y_dir,
-            radius,
-            t0,
-            t1,
-        },
-        ProfileSegment::Spline { ref curve } => {
-            let mut shifted = curve.clone();
-            for c in &mut shifted.control_points {
-                *c += offset;
-            }
-            ProfileSegment::Spline { curve: shifted }
-        }
-    };
+    let moved = segment.translated(direction * distance);
     let _ = roots;
     boundary_patch(&[segment, moved])
 }

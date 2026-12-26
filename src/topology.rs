@@ -27,9 +27,6 @@
 //! `dressup_shared_instance` instead of silently filleting every
 //! instance.
 
-use std::collections::HashMap;
-use std::collections::HashSet;
-
 use glam::DAffine3;
 
 use crate::Body;

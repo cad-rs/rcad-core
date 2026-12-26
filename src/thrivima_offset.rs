@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use occt_brepbuilder2::modifier::{Modification, Modifier, NewSurface};
-use occt_geom::geom2d::{Curve2d, HCurve2d, TrimmedCurve2d};
+use occt_geom::geom2d::HCurve2d;
 use occt_geom::{GeomSurface, HCurve, HSurface, Surface};
 use occt_gp::{Ax3, Pnt};
 use occt_topo::brep::tool as bt;
@@ -158,13 +158,7 @@ impl Modification for OffsetFaceMod {
         _new_e: &Edge,
         _new_f: Option<&Face>,
     ) -> B2Result<Option<(Option<HCurve2d>, f64)>> {
-        let tol = bt::tolerance_edge(e);
-        let (base, fp, lp, _) = bt::curve_on_surface(e, f);
-        let Some(base) = base else { return Ok(None) };
-        let trimmed: HCurve2d = Arc::new(Curve2d::Trimmed(TrimmedCurve2d::new(
-            base, fp, lp, true, true,
-        )?));
-        Ok(Some((Some(trimmed), tol)))
+        crate::thrivima_bridge::trimmed_curve2d_on_face(e, f)
     }
 
     fn new_parameter(&self, _: &Vertex, _: &Edge) -> B2Result<Option<(f64, f64)>> {

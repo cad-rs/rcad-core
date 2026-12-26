@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use occt_brepbuilder2::modifier::gtrsf::GTrsfModification;
 use occt_brepbuilder2::modifier::{Modification, Modifier, NewSurface};
-use occt_geom::geom2d::{Curve2d, HCurve2d, TrimmedCurve2d};
+use occt_geom::geom2d::HCurve2d;
 use occt_geom::{
     Curve, GeomCurve, GeomSurface, HCurve, HSurface, RectangularTrimmedSurface, Surface,
     TrimmedCurve,
@@ -52,7 +52,7 @@ impl Modification for NurbsKeepPcurves {
         let is_up = s.is_u_periodic();
         let is_vp = s.is_v_periodic();
         let (mut u1, mut u2, mut v1, mut v2) = (curv_u1, curv_u2, curv_v1, curv_v2);
-        let (mut su1, mut su2, mut sv1, mut sv2) = s.bounds();
+        let (su1, su2, sv1, sv2) = s.bounds();
         if (u1 - su1).abs() <= tol_par {
             u1 = su1;
         }
@@ -164,13 +164,7 @@ impl Modification for NurbsKeepPcurves {
         _new_e: &Edge,
         _new_f: Option<&Face>,
     ) -> B2Result<Option<(Option<HCurve2d>, f64)>> {
-        let tol = bt::tolerance_edge(e);
-        let (base, fp, lp, _) = bt::curve_on_surface(e, f);
-        let Some(base) = base else { return Ok(None) };
-        let trimmed: HCurve2d = Arc::new(Curve2d::Trimmed(TrimmedCurve2d::new(
-            base, fp, lp, true, true,
-        )?));
-        Ok(Some((Some(trimmed), tol)))
+        crate::thrivima_bridge::trimmed_curve2d_on_face(e, f)
     }
 
     fn new_parameter(&self, _: &Vertex, _: &Edge) -> B2Result<Option<(f64, f64)>> {

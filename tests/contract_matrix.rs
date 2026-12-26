@@ -870,10 +870,6 @@ fn soup_arm_contract_matrix() {
     run_arm(&SoupArm);
 }
 
-/// The adopted face bodies: six single-face bodies off the box10, each
-/// a non-solid body (no material — the mass doors answer the honest
-/// zero form) carrying its face's area, bbox, counts and dump.
-#[test]
 /// The solidcore one-shot primitive producers: the FAST pins only — the
 /// apex/truncated cone volumes (the analytic fast path answers instantly)
 /// and the placement. The curved-surface mass pins (sphere / torus — the
@@ -1365,6 +1361,10 @@ fn solidcore_curved_primitive_mass_pins() -> Result<(), String> {
     Ok(())
 }
 
+/// The adopted face bodies: six single-face bodies off the box10, each
+/// a non-solid body (no material — the mass doors answer the honest
+/// zero form) carrying its face's area, bbox, counts and dump.
+#[test]
 fn solidcore_face_adoption_bodies() -> Result<(), String> {
     let b = Body::solidcore_box(10.0, 10.0, 10.0).unwrap();
     let adopted = b.face_bodies();
