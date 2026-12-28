@@ -240,6 +240,10 @@ impl crate::Body {
         let edges = if self.is_occt_rust() {
             let payload = crate::repr::lock_occt_rust(self);
             crate::thrivima_tess::edge_line_ranges(&payload.roots)
+        } else if self.is_solidcore() {
+            let brep = crate::repr::lock_solidcore(self);
+            crate::solidcore_tess::edge_line_ranges(&brep, &TessellationOptions::default())
+                .unwrap_or_default()
         } else {
             std::collections::BTreeMap::new()
         };

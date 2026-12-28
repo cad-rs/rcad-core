@@ -433,6 +433,32 @@ pub(crate) fn tessellate(
     Ok(mesh)
 }
 
+/// The per-edge line-index ranges of a SolidCore body's boundary polylines
+/// (the scene pick's edge index -> line range). The ranges follow the same
+/// `tessellate_boundaries` order the display tessellation pushes lines in.
+pub(crate) fn edge_line_ranges(
+    b: &solidcore::Brep,
+    options: &crate::display_mesh::TessellationOptions,
+) -> Result<std::collections::BTreeMap<usize, std::ops::Range<usize>>, String> {
+    let k = Kernel::default();
+    let boundary = solidcore::boolean::api_brep::tessellate_boundaries(
+        &k,
+        b,
+        options.angle.to_degrees(),
+    )
+    .map_err(|e| format!("tessellate_boundaries: {e}"))?;
+    let mut edges = std::collections::BTreeMap::new();
+    let mut offset = 0usize;
+    for (index, &count) in boundary.vertex_counts.iter().enumerate() {
+        if count >= 2 {
+            let len = 2 * (count - 1);
+            edges.insert(index, offset..offset + len);
+            offset += len;
+        }
+    }
+    Ok(edges)
+}
+
 /// One face into the mesh (the per-face pipeline of the module docs).
 fn tessellate_face(
     b: &mut solidcore::Brep,
