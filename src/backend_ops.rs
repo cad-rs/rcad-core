@@ -767,7 +767,7 @@ impl GeometryBackend for OcctBackend<'_> {
                 for v in crate::thrivima_bridge::shape_children(&e) {
                     if v.shape_type() != occt_topo::ShapeEnum::Vertex { continue; }
                     if let Some(p) = crate::thrivima_bridge::vertex_world_point(&v) {
-                        acc += ew.transform_point3(p); n += 2;
+                        acc += ew.transform_point3(p); n += 1;
                     }
                 }
             }
