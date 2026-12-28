@@ -377,6 +377,39 @@ pub fn thrivima_topology_dump(payload: &OcctRustPayload) -> String {
             .unwrap_or("NONE");
         edge_rows.push(serde_json::json!({ "curve": word }));
     }
+    // Face rows: one per occurrence, with the surface type and the edge /
+    // vertex counts under that face (the report surface's topology view).
+    fn count_under(
+        shape: &occt_topo::Shape,
+        kind: TopoKind,
+    ) -> usize {
+        let mut count = usize::from(crate::thrivima_bridge::shape_kind(shape) == kind);
+        for child in crate::thrivima_bridge::shape_children(shape) {
+            count += count_under(&child, kind);
+        }
+        count
+    }
+    let mut face_rows: Vec<serde_json::Value> = Vec::with_capacity(n_faces);
+    for i in 0..n_faces {
+        let Some(f) = crate::thrivima_bridge::thrivima_nth_face(roots, i) else {
+            continue;
+        };
+        let word = match crate::thrivima_bridge::face_surface_value(&f) {
+            Some(SurfaceValue::Plane { .. }) => "PLANE",
+            Some(SurfaceValue::Cylinder { .. }) => "CYLINDRICAL_SURFACE",
+            Some(SurfaceValue::Cone { .. }) => "CONICAL_SURFACE",
+            Some(SurfaceValue::Sphere { .. }) => "SPHERICAL_SURFACE",
+            Some(SurfaceValue::Torus { .. }) => "TOROIDAL_SURFACE",
+            Some(_) => "B_SPLINE_SURFACE_WITH_KNOTS",
+            None => "UNKNOWN_SURFACE",
+        };
+        face_rows.push(serde_json::json!({
+            "id": i,
+            "surface_type": word,
+            "edges": count_under(&f, TopoKind::Edge),
+            "vertices": count_under(&f, TopoKind::Vertex),
+        }));
+    }
     serde_json::json!({
         "file": "",
         "summary": {
@@ -390,7 +423,7 @@ pub fn thrivima_topology_dump(payload: &OcctRustPayload) -> String {
         },
         "solids": (0..solids).map(|i| serde_json::json!({ "index": i })).collect::<Vec<_>>(),
         "shells": [],
-        "faces": [],
+        "faces": face_rows,
         "edges": edge_rows,
         "vertices": [],
     })
