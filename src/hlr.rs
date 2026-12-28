@@ -199,11 +199,12 @@ fn emit_thrivima_edge(
     let mut pts: Vec<DVec2> = Vec::new();
     let mut full_circle: Option<(DVec2, f64)> = None;
     match &e.kind {
-        HlrEdge2dKind::Line(lin) => {
-            let a = occt_gp::elclib::value_lin2d(e.u1, lin);
-            let b = occt_gp::elclib::value_lin2d(e.u2, lin);
-            pts.push(DVec2::new(a.x(), a.y()));
-            pts.push(DVec2::new(b.x(), b.y()));
+        // Contour outline lines keep their 3D parameter interval in u1/u2
+        // while p_start/p_end are the projected 2D endpoints; evaluate the
+        // stored endpoints instead of the 3D parameter on the 2D line.
+        HlrEdge2dKind::Line(_lin) => {
+            pts.push(DVec2::new(e.p_start.x(), e.p_start.y()));
+            pts.push(DVec2::new(e.p_end.x(), e.p_end.y()));
         }
         HlrEdge2dKind::Circle(circ) => {
             let (a0, a1) = (e.u1, e.u2);
