@@ -328,14 +328,18 @@ pub fn thrivima_topology_dump(payload: &OcctRustPayload) -> String {
         .iter()
         .flat_map(crate::thrivima_bridge::walk_shape_kinds)
         .collect();
-    let mut faces = 0usize;
     let mut edges = 0usize;
     let mut vertices = 0usize;
     let mut shells = 0usize;
     let solids = crate::thrivima_bridge::thrivima_count_kind(roots, TopoKind::Solid);
+    // Faces are counted by OCCURRENCE: a prism's top cap shares the bottom
+    // cap's TShape as a reversed located instance, so a box reads 6 faces
+    // over 5 face TShapes. `walk_shape_kinds` dedups by TShape and is the
+    // right count for edges/vertices/shells, not for faces.
+    let n_faces = crate::thrivima_bridge::thrivima_count_kind(roots, TopoKind::Face);
     for k in &kinds {
         match k {
-            TopoKind::Face => faces += 1,
+            TopoKind::Face => {}
             TopoKind::Edge => edges += 1,
             TopoKind::Vertex => vertices += 1,
             TopoKind::Shell => shells += 1,
@@ -343,7 +347,6 @@ pub fn thrivima_topology_dump(payload: &OcctRustPayload) -> String {
         }
     }
     let mut surface_types: std::collections::BTreeMap<String, u64> = Default::default();
-    let n_faces = crate::thrivima_bridge::thrivima_count_kind(roots, TopoKind::Face);
     for i in 0..n_faces {
         let Some(f) = crate::thrivima_bridge::thrivima_nth_face(roots, i) else {
             continue;
@@ -380,7 +383,7 @@ pub fn thrivima_topology_dump(payload: &OcctRustPayload) -> String {
             "manifold_solids": solids,
             "closed_shells": shells,
             "open_shells": 0,
-            "faces": faces,
+            "faces": n_faces,
             "edges": edges,
             "vertices": vertices,
             "surface_types": surface_types,
@@ -459,6 +462,10 @@ pub fn thrivima_bounding_box(payload: &OcctRustPayload) -> Option<[glam::DVec3; 
     let shape = compound_or_single(&payload.roots);
     let mut box3d = occt_bnd::BndBox::default();
     brep_bnd_lib::add(&shape, &mut box3d, false).ok()?;
+    // `BRepBndLib::Add` enlarges the box by the shape's tolerance (1e-7 for a
+    // milled box); the bbox door answers the exact geometry bounds, not the
+    // tolerance envelope.
+    box3d.set_gap(0.0);
     let (xmin, ymin, zmin, xmax, ymax, zmax) = box3d.get().ok()?;
     Some([
         DVec3::new(xmin, ymin, zmin),

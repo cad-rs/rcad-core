@@ -49,13 +49,18 @@ fn rust_lower_edges(
         if instances > 1 {
             return Err(shared_refusal(op, "edge", idx, instances));
         }
-        let edge = crate::thrivima_bridge::thrivima_nth_occurrence(&payload_roots, eo.tshape_idx)
-            .map(|(a_s, _)| a_s)
-            .ok_or_else(|| {
-                crate::GeometryError::Failed(format!(
-                    "{op}: edge occurrence {idx} does not address an edge"
-                ))
-            })?;
+        // The builder identifies an edge by the sub-shape AS IT STANDS IN THE
+        // BODY, including the ORIGINAL TopLoc_Location chain. A body built
+        // with a location (a box at a corner, a placed primitive) needs that
+        // placement on the sub-shape, or the builder's unplaced copy cannot
+        // find it ("an edge or face that is not of the shape").
+        let edge =
+            crate::thrivima_bridge::thrivima_nth_occurrence_located(&payload_roots, eo.tshape_idx)
+                .ok_or_else(|| {
+                    crate::GeometryError::Failed(format!(
+                        "{op}: edge occurrence {idx} does not address an edge"
+                    ))
+                })?;
         out.push(edge);
     }
     Ok(out)
@@ -83,13 +88,13 @@ fn rust_lower_faces(
         if instances > 1 {
             return Err(shared_refusal(op, "face", idx, instances));
         }
-        let shape = crate::thrivima_bridge::thrivima_nth_occurrence(&payload_roots, fo.tshape_idx)
-            .map(|(a_s, _)| a_s)
-            .ok_or_else(|| {
-                crate::GeometryError::Failed(format!(
-                    "{op}: face occurrence {idx} does not address a face"
-                ))
-            })?;
+        let shape =
+            crate::thrivima_bridge::thrivima_nth_occurrence_located(&payload_roots, fo.tshape_idx)
+                .ok_or_else(|| {
+                    crate::GeometryError::Failed(format!(
+                        "{op}: face occurrence {idx} does not address a face"
+                    ))
+                })?;
         out.push(shape);
     }
     Ok(out)

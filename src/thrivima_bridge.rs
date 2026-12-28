@@ -660,6 +660,73 @@ pub fn thrivima_nth_occurrence(
     None
 }
 
+/// The occurrence at the walk slot `index`, located by the ORIGINAL
+/// `TopLoc_Location` chain (parent location × child location) instead of a
+/// reconstructed affine. A dress-up builder identifies a sub-shape by its
+/// `Location` datum identity, so an affine-derived location (a fresh
+/// `Datum3D`) does not compare equal even when the transformation matches;
+/// this form keeps the datum Arcs from the shape tree.
+pub fn thrivima_nth_occurrence_located(
+    roots: &[occt_topo::Shape],
+    index: usize,
+) -> Option<occt_topo::Shape> {
+    // The dedup key is the SAME as `thrivima_nth_occurrence`'s (TShape +
+    // composed world affine), so the ordinal matches the occurrence table
+    // even when two placements share a transformation; the returned shape
+    // keeps the original Location chain for the builder's identity check.
+    let mut seen: std::collections::HashSet<(usize, [u64; 12])> = Default::default();
+    let mut ordinal = 0usize;
+    fn walk(
+        s: &occt_topo::Shape,
+        parent: &DAffine3,
+        parent_loc: &occt_topo::Location,
+        seen: &mut std::collections::HashSet<(usize, [u64; 12])>,
+        ordinal: &mut usize,
+        index: usize,
+    ) -> Option<occt_topo::Shape> {
+        let world = compose(parent, s);
+        let at = parent_loc.multiplied(&s.location());
+        let mut bits = [0u64; 12];
+        for (i, v) in world.to_cols_array().iter().enumerate() {
+            bits[i] = v.to_bits();
+        }
+        if !seen.insert((s.tshape_addr(), bits)) {
+            return None;
+        }
+        use occt_topo::ShapeEnum;
+        let records = matches!(
+            s.shape_type(),
+            ShapeEnum::Face | ShapeEnum::Edge | ShapeEnum::Vertex
+        );
+        let found = records && *ordinal == index;
+        if records {
+            *ordinal += 1;
+        }
+        if found {
+            return Some(s.located(at));
+        }
+        for c in shape_children(s) {
+            if let Some(hit) = walk(&c, &world, &at, seen, ordinal, index) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+    for root in roots {
+        if let Some(hit) = walk(
+            root,
+            &DAffine3::IDENTITY,
+            &occt_topo::Location::default(),
+            &mut seen,
+            &mut ordinal,
+            index,
+        ) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
 /// The world placement composed with a child shape (the public form the
 /// backend arm uses).
 pub fn compose_world(parent: &DAffine3, child: &occt_topo::Shape) -> DAffine3 {
