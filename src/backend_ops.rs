@@ -779,7 +779,7 @@ impl GeometryBackend for OcctBackend<'_> {
     fn occurrence_table(&self) -> crate::Result<crate::topology::Occurrences> {
         let (v, e, f) = crate::thrivima_bridge::thrivima_occurrences(self.roots);
         let map = |items: Vec<crate::thrivima_bridge::ThrivimaOccurrence>| {
-            items.into_iter().map(|o| crate::topology::Occurrence { tshape_idx: o.ordinal, world: o.world }).collect()
+            items.into_iter().map(|o| crate::topology::Occurrence { tshape_idx: o.ordinal, tshape_addr: o.tshape_addr, world: o.world }).collect()
         };
         Ok(crate::topology::Occurrences { vertices: map(v), edges: map(e), faces: map(f) })
     }

@@ -63,7 +63,12 @@ pub enum TopoKind {
 /// located instances.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Occurrence {
+    /// The walk-slot ordinal used by the nth-shape lookup doors.
     pub tshape_idx: usize,
+    /// The shared TShape identity: two occurrences with the same
+    /// `tshape_addr` are located instances of one underlying shape (the
+    /// dress-up shared-instance gate's key).
+    pub tshape_addr: usize,
     pub world: DAffine3,
 }
 
@@ -86,10 +91,10 @@ impl Occurrences {
     /// How many instances of `tshape_idx` the result references (1 =
     /// uniquely addressed; more = the dress-up kernels cannot target this
     /// instance alone).
-    pub fn instance_count(&self, kind: ElemKind, tshape_idx: usize) -> usize {
+    pub fn instance_count(&self, kind: ElemKind, tshape_addr: usize) -> usize {
         self.table(kind)
             .iter()
-            .filter(|o| o.tshape_idx == tshape_idx)
+            .filter(|o| o.tshape_addr == tshape_addr)
             .count()
     }
 

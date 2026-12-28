@@ -45,7 +45,7 @@ fn rust_lower_edges(
                     "{op}: edge occurrence {idx} does not exist in the parent result"
                 ))
             })?;
-        let instances = occ.instance_count(crate::topology::ElemKind::Edge, eo.tshape_idx);
+        let instances = occ.instance_count(crate::topology::ElemKind::Edge, eo.tshape_addr);
         if instances > 1 {
             return Err(shared_refusal(op, "edge", idx, instances));
         }
@@ -84,7 +84,7 @@ fn rust_lower_faces(
                     "{op}: face occurrence {idx} does not exist in the parent result"
                 ))
             })?;
-        let instances = occ.instance_count(crate::topology::ElemKind::Face, fo.tshape_idx);
+        let instances = occ.instance_count(crate::topology::ElemKind::Face, fo.tshape_addr);
         if instances > 1 {
             return Err(shared_refusal(op, "face", idx, instances));
         }

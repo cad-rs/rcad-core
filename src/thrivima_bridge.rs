@@ -412,6 +412,8 @@ fn compose(parent: &DAffine3, child: &occt_topo::Shape) -> DAffine3 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThrivimaOccurrence {
     pub ordinal: usize,
+    /// The shared TShape address (the located-instance identity).
+    pub tshape_addr: usize,
     pub world: DAffine3,
 }
 
@@ -554,7 +556,7 @@ pub fn thrivima_occurrences(roots: &[occt_topo::Shape]) -> (Vec<ThrivimaOccurren
             return;
         }
         let record = |ordinal: &mut usize| {
-            let occ = ThrivimaOccurrence { ordinal: *ordinal, world };
+            let occ = ThrivimaOccurrence { ordinal: *ordinal, tshape_addr: s.tshape_addr(), world };
             *ordinal += 1;
             occ
         };
