@@ -9,7 +9,7 @@ use glam::DVec3;
 use occt_geom::{BSplineCurve, Curve, GeomSurface, HSurface, Surface, TrimmedCurve};
 use occt_gp::{Ax2, Dir, Pnt};
 use occt_topo::brep::tool as bt;
-use occt_topo::{Builder, Edge, Face, Shape, ShapeEnum, Wire};
+use occt_topo::{Builder, Face, Shape, ShapeEnum};
 
 use crate::{Body, GeometryError, ProfileSegment, Result};
 
@@ -82,91 +82,12 @@ fn validate_closed_profile(profile: &[ProfileSegment], what: &str) -> Result<()>
     Ok(())
 }
 
-fn reverse_profile(profile: &[ProfileSegment]) -> Vec<ProfileSegment> {
-    profile
-        .iter()
-        .rev()
-        .map(|seg| match seg {
-            ProfileSegment::Line { p0, p1 } => ProfileSegment::Line { p0: *p1, p1: *p0 },
-            ProfileSegment::Arc {
-                p0,
-                p1,
-                center,
-                normal,
-                x_dir,
-                y_dir,
-                radius,
-                t0,
-                t1,
-            } => ProfileSegment::Arc {
-                p0: *p1,
-                p1: *p0,
-                center: *center,
-                normal: *normal,
-                x_dir: *x_dir,
-                y_dir: *y_dir,
-                radius: *radius,
-                t0: *t1,
-                t1: *t0,
-            },
-            ProfileSegment::Spline { curve } => {
-                ProfileSegment::Spline { curve: curve.reversed() }
-            }
-        })
-        .collect()
-}
-
 /// Fill a closed profile with a planar face (the `surface.patch` arm).
 pub fn patch_profile(profile: &[ProfileSegment]) -> Result<Body> {
     validate_closed_profile(profile, "patch")?;
     let wire = crate::thrivima_bridge::wire_from_profile(profile)?;
     let face = crate::occt_payload::thrivima_face_from_wire(&wire)?;
     Ok(shape_body(Shape::from(face)))
-}
-
-/// Attach planar pcurves on the face to every edge of an added hole wire
-/// (the projection the planar area integral reads).
-fn attach_hole_pcurves(face: &Face, wire: &Wire) -> Result<()> {
-    let (Some(s), face_loc) = bt::surface(face) else {
-        return Err(GeometryError::Failed(
-            "patch: the outer face carries no surface".into(),
-        ));
-    };
-    let builder = Builder;
-    let face_tol = bt::tolerance_face(face);
-    for child in crate::thrivima_bridge::shape_children(wire.as_shape()) {
-        if child.shape_type() != ShapeEnum::Edge {
-            continue;
-        }
-        let edge = Edge::from_shape_unchecked(child);
-        let (Some(curve), curve_loc, first, last) = bt::curve(&edge) else {
-            continue;
-        };
-        let rel = face_loc.predivided(&curve_loc);
-        let surf: HSurface = if rel.is_identity() {
-            s.clone()
-        } else {
-            Arc::new(
-                s.transformed(&rel.transformation())
-                    .map_err(|e| GeometryError::Failed(format!("patch: surface frame: {e}")))?,
-            )
-        };
-        let gas = occt_geom::adaptor_surface::GeomAdaptorSurface::new(&surf)
-            .map_err(|e| GeometryError::Failed(format!("patch: surface adaptor: {e}")))?;
-        let hc = occt_geom::GeomAdaptorCurve::with_bounds(&curve, first, last)
-            .map_err(|e| GeometryError::Failed(format!("patch: curve adaptor: {e}")))?;
-        let proj = occt_extrema::proj_lib::projected_curve::ProjectedCurve::with_default_tolerance(
-            &gas, &hc,
-        )
-        .map_err(|e| GeometryError::Failed(format!("patch: curve projection: {e}")))?;
-        let pc = proj
-            .make_curve()
-            .map_err(|e| GeometryError::Failed(format!("patch: pcurve: {e}")))?;
-        builder
-            .update_edge_pcurve_face(&edge, Some(pc), face, face_tol)
-            .map_err(|e| GeometryError::Failed(format!("patch: pcurve attach: {e}")))?;
-    }
-    Ok(())
 }
 
 /// Fill multiple closed profiles with one planar face (outer + holes).
@@ -184,23 +105,17 @@ pub fn patch_profiles(profiles: &[Vec<ProfileSegment>]) -> Result<Body> {
     }
     let outer_wire = crate::thrivima_bridge::wire_from_profile(&profiles[0])?;
     let outer_face = crate::occt_payload::thrivima_face_from_wire(&outer_wire)?;
-    let mut face = outer_face;
-    for inner in &profiles[1..] {
-        let reversed = reverse_profile(inner);
-        let hole_wire = crate::thrivima_bridge::wire_from_profile(&reversed)?;
-        let m = occt_brepbuilder::MakeFace::face_wire(&face, &hole_wire)
-            .map_err(|e| GeometryError::Failed(format!("patch: hole wire: {e}")))?;
-        if !m.is_done() {
-            return Err(GeometryError::Failed(
-                "patch: the hole wire could not be attached".into(),
-            ));
-        }
-        face = m
-            .face_result()
-            .map_err(|e| GeometryError::Failed(format!("patch: hole face: {e}")))?
-            .clone();
-        attach_hole_pcurves(&face, &hole_wire)?;
-    }
+    let surface = occt_topo::brep::tool::surface_transformed(&outer_face)
+        .map_err(|e| GeometryError::Failed(format!("patch: outer face surface: {e}")))?
+        .ok_or_else(|| GeometryError::Failed("patch: the outer face carries no surface".into()))?;
+    let holes: Vec<occt_topo::Wire> = profiles[1..]
+        .iter()
+        .map(|inner| {
+            crate::thrivima_bridge::wire_from_profile(inner)
+        })
+        .collect::<Result<Vec<occt_topo::Wire>>>()?;
+    let face = occt_brepbuilder::MakeFace::planar_profile(&surface, &outer_wire, &holes)
+        .map_err(|e| GeometryError::Failed(format!("patch: planar profile: {e}")))?;
     Ok(shape_body(Shape::from(face)))
 }
 
