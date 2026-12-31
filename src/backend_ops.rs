@@ -9,11 +9,11 @@ use crate::geom_value::SurfaceValue;
 
 /// The SolidCore arm (the SMLib port) over its own topology arena.
 pub struct SolidCoreBackend<'a> {
-    brep: &'a solidcore::Brep,
+    brep: &'a crate::SolidCoreBrep,
 }
 
 impl<'a> SolidCoreBackend<'a> {
-    pub fn new(brep: &'a solidcore::Brep) -> Self {
+    pub fn new(brep: &'a crate::SolidCoreBrep) -> Self {
         Self { brep }
     }
 }
@@ -27,7 +27,7 @@ impl GeometryBackend for SolidCoreBackend<'_> {
         // (the rib flow compares the normal against a world vector); the
         // neutral conversion is the identity-placement form.
         let surface =
-            crate::solidcore::face_surface3(self.brep, index).map_err(crate::GeometryError::Invalid)?;
+            crate::solidcore::face_surface3(self.brep, index).map_err(|e| crate::GeometryError::Failed(format!("occurrence table: {e}")))?;
         Ok(surface.as_ref().map(surface_value_from_math))
     }
 
@@ -40,11 +40,30 @@ impl GeometryBackend for SolidCoreBackend<'_> {
     }
 
     fn occurrence_table(&self) -> crate::Result<crate::topology::Occurrences> {
-        Err(crate::GeometryError::BackendUnsupported(
-            "occurrence_table: the SolidCore backend's occurrence numbering rides its own \
-             face-index space (the solidcore_* doors); the OCCT-style table is not carried"
-                .to_string(),
-        ))
+        // SolidCore has no TShape identity: every arena element is its own
+        // occurrence, with a stable index and an identity world placement.
+        let vertices = crate::solidcore::vertex_count(self.brep)
+            .map_err(|e| crate::GeometryError::Failed(format!("occurrence table: {e}")))?;
+        let edges = crate::solidcore::edge_count(self.brep)
+            .map_err(|e| crate::GeometryError::Failed(format!("occurrence table: {e}")))?;
+        let faces = crate::solidcore::face_count(self.brep)
+            .map_err(|e| crate::GeometryError::Failed(format!("occurrence table: {e}")))?;
+        let make = |count: usize, base: usize| {
+            (0..count)
+                .map(|index| crate::topology::Occurrence {
+                    tshape_idx: index,
+                    tshape_addr: base + index + 1,
+                    world: glam::DAffine3::IDENTITY,
+                })
+                .collect::<Vec<_>>()
+        };
+        let edge_base = vertices;
+        let face_base = vertices + edges;
+        Ok(crate::topology::Occurrences {
+            vertices: make(vertices, 0),
+            edges: make(edges, edge_base),
+            faces: make(faces, face_base),
+        })
     }
 
     fn occurrence_face_line_segments(
@@ -163,12 +182,35 @@ impl GeometryBackend for SolidCoreBackend<'_> {
 
     fn occurrence_face_area_centroid(
         &self,
-        _face: crate::topology::Occurrence,
+        face: crate::topology::Occurrence,
     ) -> crate::Result<Option<glam::DVec3>> {
-        Err(crate::GeometryError::BackendUnsupported(
-            "occurrence_face_area_centroid: the SolidCore backend has no OCCT-style occurrence table"
-                .to_string(),
-        ))
+        #[cfg(feature = "kernel-solidcore")]
+        {
+            let index = face.tshape_idx;
+            let surface = crate::solidcore::face_surface3(self.brep, index)
+                .map_err(crate::GeometryError::Failed)?;
+            let Some(crate::geom_math::Surface3::Plane(plane)) = surface else {
+                return Ok(None);
+            };
+            let mut brep = self
+                .brep
+                .clone_standing_for_self()
+                .map_err(|e| crate::GeometryError::Failed(format!("centroid clone: {e}")))?;
+            crate::solidcore::face_area_centroid_on(&mut brep, index, plane.origin, plane.normal)
+                .map_err(|e| {
+                    crate::GeometryError::Failed(format!(
+                        "occurrence face area centroid: {e}"
+                    ))
+                })
+        }
+        #[cfg(not(feature = "kernel-solidcore"))]
+        {
+            let _ = face;
+            Err(crate::GeometryError::BackendUnsupported(
+                "occurrence_face_area_centroid: the SolidCore kernel is not compiled in this build"
+                    .to_string(),
+            ))
+        }
     }
 
     fn occurrence_face_surface3(
@@ -371,6 +413,7 @@ mod tests {
     /// BOTH arms — a box's face 0 is a world-placed plane and its face
     /// boundary lines are the 4 rim segments (the
     /// document_dual_backend semantics at the seam).
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn unified_face_doors_answer_on_both_backends() {
         for body in [

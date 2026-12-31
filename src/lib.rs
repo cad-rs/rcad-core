@@ -30,6 +30,12 @@ pub use extrema_curve_curve::{CurveCurveExtrema, ExtremaPair, extrema_curve_curv
 /// classes out; one arm per backend — see the module docs).
 pub mod hlr;
 
+/// The kernel-neutral form/cage data vocabulary.
+pub mod form;
+
+/// The kernel-neutral curvature sample vocabulary.
+pub mod curvature;
+
 /// The neutral geometry value vocabulary (self-owned surface/curve value
 /// types the backends convert into at the seam — no kernel type here).
 pub mod geom_value;
@@ -57,6 +63,10 @@ pub mod thrivima_bridge;
 /// The Thrivima-implemented OCCT payload (the shape roots the new
 /// OcctBackend reads).
 pub mod occt_payload;
+
+/// The kernel capability table (what the selected kernel can do).
+pub mod capabilities;
+pub use capabilities::{KernelCapabilities, CAPABILITIES};
 
 /// The backend contract (the kernel-replaceability discipline): the neutral
 /// vocabulary and the semantic statements any backend must honor.
@@ -101,8 +111,24 @@ pub use occt::display_highlight::{
 /// The SolidCore adapter door (B-类): the second backend's kernel-form
 /// access, the `occt` pattern (a fresh operation Kernel per call — the
 /// crate's no-global-state guarantee keeps the shared `Body` thread-safe).
+#[cfg(feature = "kernel-solidcore")]
 pub mod solidcore;
+#[cfg(not(feature = "kernel-solidcore"))]
+#[path = "solidcore_stub.rs"]
+pub mod solidcore;
+#[cfg(feature = "kernel-solidcore")]
 pub mod solidcore_tess;
+#[cfg(not(feature = "kernel-solidcore"))]
+#[path = "solidcore_tess_stub.rs"]
+pub mod solidcore_tess;
+
+/// The SolidCore payload type: the real kernel's `Brep` when selected, the
+/// stub payload otherwise. `repr::ShapeRepr` and the adapter doors name this
+/// alias so both builds share one source form.
+#[cfg(feature = "kernel-solidcore")]
+pub use ::solidcore::Brep as SolidCoreBrep;
+#[cfg(not(feature = "kernel-solidcore"))]
+pub use crate::solidcore::Brep as SolidCoreBrep;
 
 /// The DXF v2 boundary-curve reads (the flat projection's native ARC /
 /// CIRCLE forms; the wb-part export's shared emitter input).
@@ -156,6 +182,7 @@ pub struct ThreadSpec {
 /// `1/4-20 UNC`, `Tr 40x7`, …): the basic EXTERNAL groove's dimensions. A
 /// designation the catalogue cannot read (or a form whose groove has no
 /// depth, e.g. a knuckle thread) is a structured error.
+#[cfg(feature = "kernel-solidcore")]
 pub fn thread_spec(designation: &str) -> Result<ThreadSpec> {
     use ::solidcore::threads::catalogue;
     use ::solidcore::threads::Side;
@@ -188,6 +215,34 @@ pub fn thread_spec(designation: &str) -> Result<ThreadSpec> {
         flank_hi_deg: groove.flank_hi.to_degrees(),
         root_flat_mm: root_flat,
     })
+}
+
+/// The SolidCore thread catalogue is absent from builds that select another
+/// kernel; the same entry point answers a structured unsupported error.
+#[cfg(not(feature = "kernel-solidcore"))]
+pub fn thread_spec(_designation: &str) -> Result<ThreadSpec> {
+    Err(GeometryError::BackendUnsupported(
+        "thread_spec: the SolidCore kernel is not compiled in this build".to_string(),
+    ))
+}
+
+/// Kernel-neutral solid extrusion from a profile and a direction.
+pub fn extrude_solid(
+    profile: &[ProfileSegment],
+    direction: glam::DVec3,
+    depth: f64,
+) -> Result<Body> {
+    #[cfg(feature = "kernel-solidcore")]
+    {
+        return crate::solidcore::extrude_solid(profile, direction, depth);
+    }
+    #[cfg(not(feature = "kernel-solidcore"))]
+    {
+        let _ = (profile, direction, depth);
+        Err(GeometryError::BackendUnsupported(
+            "extrude_solid: the selected kernel does not carry this door".to_string(),
+        ))
+    }
 }
 
 /// The tangent constraints of a spline interpolation (the CadQuery
@@ -1300,6 +1355,15 @@ impl Body {
         // occt-bop engines answer directly.
         if self.is_occt_rust() && other.is_occt_rust() {
             return guard("thrivima boolean", || {
+                // A self-boolean locks the same repr Mutex twice; give the
+                // second operand its own value-semantics clone.
+                let other_clone;
+                let other = if std::sync::Arc::ptr_eq(&self.repr, &other.repr) {
+                    other_clone = self.deep_clone();
+                    &other_clone
+                } else {
+                    other
+                };
                 let a = crate::repr::lock_occt_rust(self);
                 let b = crate::repr::lock_occt_rust(other);
                 let payload = crate::occt_payload::thrivima_boolean(&a, &b, op)?;
@@ -1378,8 +1442,19 @@ impl Body {
         )
     }
 
-    fn is_solidcore(&self) -> bool {
-        crate::solidcore::is_solidcore(self)
+    /// Whether this body carries the SolidCore backend's geometry.
+    ///
+    /// Always available: the web/Thrivima-only build answers `false` and the
+    /// SolidCore-only branches below it compile out of that build.
+    pub fn is_solidcore(&self) -> bool {
+        #[cfg(feature = "kernel-solidcore")]
+        {
+            crate::solidcore::is_solidcore(self)
+        }
+        #[cfg(not(feature = "kernel-solidcore"))]
+        {
+            false
+        }
     }
 
     /// Display mesh of the body, tessellated with the shared renderer's
@@ -1464,6 +1539,7 @@ impl Body {
     /// SolidCore faceted `mesh_reduce` engine (topology/crease/seam guards;
     /// the result may exceed the target). The answer is a triangle-soup
     /// body. `None` when the body carries no triangles.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_reduce_mesh(&self, target_triangles: usize) -> Result<Body> {
         let (positions, indices) = self.triangle_arrays();
         guard("solidcore mesh reduce", || {
@@ -1476,6 +1552,7 @@ impl Body {
     /// over `Body::triangle_arrays`). Soup bodies answer their indexed
     /// triangles exactly; other backends run the display tessellation.
     /// `tolerance` is the reconstruction tolerance in mm (positive).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_mesh_to_solid(&self, tolerance: f64) -> Result<Body> {
         if !tolerance.is_finite() || tolerance <= 0.0 {
             return Err(GeometryError::Invalid(
@@ -1506,6 +1583,7 @@ impl Body {
     /// near-coincident corners, non-manifold edges, slivers and folds). Soup
     /// bodies answer their indexed triangles exactly; other backends run the
     /// display tessellation. The answer is a triangle-soup body.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_repair_mesh(&self) -> Result<Body> {
         let (positions, indices) = self.triangle_arrays();
         guard("solidcore mesh repair", || {
@@ -2075,6 +2153,7 @@ impl Body {
 
     /// SolidCore apex loft: the same profile-to-apex solid through the
     /// crate's `loft_to_point` sweep builder.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_loft_to_point(profile: &[ProfileSegment], apex: DVec3) -> Result<Body> {
         let segments: Vec<ProfileSegment> = profile.to_vec();
         guard("solidcore loft to point", || {
@@ -2084,6 +2163,7 @@ impl Body {
 
     /// Tangent-continuous loft-to-point (the wall meets the profile tangent
     /// plane at the base): SolidCore `sweep::loft_to_point_tangent`.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_loft_to_point_tangent(
         profile: &[ProfileSegment],
         apex: DVec3,
@@ -2531,6 +2611,94 @@ impl Body {
     /// the persistent-name matcher's cross-boolean face identity.
     pub fn face_piece_key(&self, index: usize) -> Result<[i64; 3]> {
         self.with_backend(|be| be.face_piece_key(index))
+    }
+
+    /// All live vertex positions in slot order — the kernel-neutral form of
+    /// the old SolidCore-only `solidcore_vertex_positions` door.
+    pub fn vertex_positions(&self) -> Result<Vec<[f64; 3]>> {
+        let count = self.vertex_count();
+        let mut out = Vec::with_capacity(count);
+        for index in 0..count {
+            if let Some(point) = self.vertex_point(index) {
+                out.push([point.x, point.y, point.z]);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The face's plane (world-placed origin + unit normal), or `None` when
+    /// the face is not planar. Kernel-neutral: both backends answer through
+    /// the neutral surface vocabulary.
+    pub fn face_plane(&self, index: usize) -> Result<Option<(DVec3, DVec3)>> {
+        Ok(self.face_surface_value(index)?.and_then(|surface| match surface {
+            crate::geom_value::SurfaceValue::Plane { origin, normal, .. } => {
+                Some((origin, normal))
+            }
+            _ => None,
+        }))
+    }
+
+    /// The face's area centroid (world-placed), or `None` when the face has
+    /// no area or the backend cannot serve the walk.
+    pub fn face_area_centroid(&self, index: usize) -> Result<Option<DVec3>> {
+        let occurrences = self.occurrences()?;
+        let Some(face) = occurrences.faces.get(index) else {
+            return Ok(None);
+        };
+        self.with_backend(|be| be.occurrence_face_area_centroid(*face))
+    }
+
+    /// The face the point lies on, classified within `reach` — the neutral
+    /// form of the old SolidCore-only point/face classifier. `None` when the
+    /// point is off the body or on an edge/vertex; `BackendUnsupported` when
+    /// the selected kernel has no classifier for the point.
+    pub fn face_at(&self, point: [f64; 3], reach: f64) -> Result<Option<usize>> {
+        #[cfg(feature = "kernel-solidcore")]
+        {
+            if self.is_solidcore() {
+                return crate::solidcore::face_at_point(self, point, reach);
+            }
+        }
+        let _ = (point, reach);
+        Err(GeometryError::BackendUnsupported(
+            "face_at: the selected kernel does not carry the point-face classifier".to_string(),
+        ))
+    }
+
+    /// Pick the nearest face, edge and vertex within `tolerance` — the
+    /// neutral form of the old SolidCore-only pick door.
+    pub fn pick_at(&self, point: [f64; 3], tolerance: f64) -> Result<PickSummary> {
+        #[cfg(feature = "kernel-solidcore")]
+        {
+            if self.is_solidcore() {
+                return crate::solidcore::pick_summary(self, point, tolerance);
+            }
+        }
+        let _ = (point, tolerance);
+        Err(GeometryError::BackendUnsupported(
+            "pick_at: the selected kernel does not carry the pick classifier".to_string(),
+        ))
+    }
+
+    /// Interpret a stored pick (face/edge + point) — the neutral form of the
+    /// old SolidCore-only stored-pick check.
+    pub fn stored_pick_check(
+        &self,
+        face: Option<usize>,
+        edge: Option<usize>,
+        point: [f64; 3],
+    ) -> Result<StoredPickCheckSummary> {
+        #[cfg(feature = "kernel-solidcore")]
+        {
+            if self.is_solidcore() {
+                return crate::solidcore::stored_pick_check(self, face, edge, point);
+            }
+        }
+        let _ = (face, edge, point);
+        Err(GeometryError::BackendUnsupported(
+            "stored_pick_check: the selected kernel does not carry the stored-pick door"
+                .to_string(),
+        ))
     }
 
     /// The body's occurrence table (the neutral element-identity
@@ -3079,11 +3247,13 @@ impl Body {
     /// A solid box on the SolidCore backend (the second kernel): the same
     /// corner-at-origin semantics as [`Body::box_solid`], constructed by
     /// the SolidCore kernel instead of the OCCT chain.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_box(dx: f64, dy: f64, dz: f64) -> Result<Body> {
         crate::solidcore::box_solid(dx, dy, dz)
     }
 
     /// The corner-at-`origin` variant of [`Body::solidcore_box`].
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_box_at(origin: DVec3, dx: f64, dy: f64, dz: f64) -> Result<Body> {
         crate::solidcore::box_solid_at(origin, dx, dy, dz)
     }
@@ -3093,6 +3263,7 @@ impl Body {
     /// and z in `[zmin, zmax]` (the `create_wedge` form; the OCCT twin is
     /// `modeling::wedge_brep`).
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_wedge(
         dx: f64,
         dy: f64,
@@ -3109,6 +3280,7 @@ impl Body {
 
     /// The corner-at-`origin` variant of [`Body::solidcore_wedge`].
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_wedge_at(
         origin: DVec3,
         dx: f64,
@@ -3126,12 +3298,14 @@ impl Body {
 
     /// A solid cylinder on the SolidCore backend: the base circle at
     /// `origin` along +Z (the default-frame `create_cylinder`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_cylinder(origin: DVec3, radius: f64, height: f64) -> Result<Body> {
         crate::solidcore::cylinder(origin, radius, height)
     }
 
     /// A solid sphere on the SolidCore backend: the full sphere with poles
     /// centred at `origin` (the default-frame `create_sphere`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_sphere(origin: DVec3, radius: f64) -> Result<Body> {
         guard("solidcore sphere", || {
             crate::solidcore::sphere(origin, radius).map_err(Into::into)
@@ -3141,6 +3315,7 @@ impl Body {
     /// A solid cone on the SolidCore backend: the base circle of
     /// `radius_base` at `origin` to the top circle of `radius_top` at
     /// `height` along +Z (`radius_top == 0.0` is the apex).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_cone(origin: DVec3, radius_base: f64, radius_top: f64, height: f64) -> Result<Body> {
         guard("solidcore cone", || {
             crate::solidcore::cone(origin, radius_base, radius_top, height).map_err(Into::into)
@@ -3149,6 +3324,7 @@ impl Body {
 
     /// A solid torus on the SolidCore backend: `radius_major` /
     /// `radius_minor` centred at `origin` about +Z.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_torus(origin: DVec3, radius_major: f64, radius_minor: f64) -> Result<Body> {
         guard("solidcore torus", || {
             crate::solidcore::torus(origin, radius_major, radius_minor).map_err(Into::into)
@@ -3160,6 +3336,7 @@ impl Body {
     /// `direction` by `depth` and capped at both ends (the
     /// `create_linear_sweep` door; the OCCT arm of the same contract is
     /// [`Body::extrude_profile`]).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_extrude(profile: &[ProfileSegment], direction: DVec3, depth: f64) -> Result<Body> {
         let segments: Vec<ProfileSegment> = profile.to_vec();
         guard("solidcore extrude", || {
@@ -3172,6 +3349,7 @@ impl Body {
     /// `axis_dir` by `angle_rad`, capped (the `create_rotational_sweep`
     /// door; the OCCT arm of the same contract is
     /// `occt::profile_features::revolve_polygon_solid`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_revolve(
         profile_verts: &[DVec3],
         axis_origin: DVec3,
@@ -3186,6 +3364,7 @@ impl Body {
     /// The lateral WALLS of an extrusion on the SolidCore backend
     /// (SolidCraft's `surface.extrude`): the uncapped sweep — an open
     /// sheet body, no material.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_extrude_walls(
         profile: &[ProfileSegment],
         direction: DVec3,
@@ -3200,6 +3379,7 @@ impl Body {
     /// The lateral SURFACE of a revolution from an OPEN polyline meridian
     /// on the SolidCore backend (the uncapped rotational sweep; the OCCT
     /// arm of the same contract is [`Self::revolve_open_profile_surface`]).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_revolve_open_profile_shell(
         profile_verts: &[DVec3],
         axis_origin: DVec3,
@@ -3219,6 +3399,7 @@ impl Body {
     /// The lateral SURFACE of a revolution on the SolidCore backend
     /// (SolidCraft's `surface.revolve`): the uncapped sweep — an open
     /// shell body, no material.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_revolve_shell(
         profile_verts: &[DVec3],
         axis_origin: DVec3,
@@ -3237,6 +3418,7 @@ impl Body {
     /// segment curves; the OCCT arm of the same contract is
     /// [`Body::revolve_profile`] — the arc meridian answers the analytic
     /// sweep on both backends instead of the faceted polygon form).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_revolve_profile(
         profile: &[ProfileSegment],
         axis_origin: DVec3,
@@ -3254,6 +3436,7 @@ impl Body {
     /// solidcore_revolve_profile`]'s sweep with the caps OFF — the open
     /// shell (the OCCT arm of the same contract is
     /// [`Self::revolve_segments_surface`]).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_revolve_profile_shell(
         profile: &[ProfileSegment],
         axis_origin: DVec3,
@@ -3270,6 +3453,7 @@ impl Body {
     /// profile segment plus the start/end caps (the document naming
     /// layer's intents input; the distance-sampling matcher contract, the
     /// arena ordinal being the pick layer's enumeration order).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_extrude_face_matches(
         &self,
         segments: &[ProfileSegment],
@@ -3293,6 +3477,7 @@ impl Body {
     /// analytic kinds converted to the kernel-typed `Surface3` (the
     /// document naming layer's boolean-carry read door; anything else
     /// answers `None`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_surface(
         &self,
         index: usize,
@@ -3304,6 +3489,7 @@ impl Body {
     /// polyline (`create_sweep_along_planar_path` — the profile stays
     /// where authored; `cap_ends` selects the capped solid over the open
     /// shell).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_sweep_along_path(
         profile: &[ProfileSegment],
         spine: &[ProfileSegment],
@@ -3315,6 +3501,7 @@ impl Body {
     /// A solid (or open shell when `cap_ends` is false) swept from a closed
     /// `profile` along an arbitrary 3D polyline `spine_points` — the curve
     /// sweep (`create_curve_sweep` over a composite path curve).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_sweep_curve_3d(
         profile: &[ProfileSegment],
         spine_points: &[DVec3],
@@ -3326,6 +3513,7 @@ impl Body {
     /// A solid from the helical (screw) sweep of a closed `profile` about the
     /// axis through `origin` along `axis`: `turns` turns rising `pitch` each
     /// (solidcore's `sweep::screw::screw_sweep` — a coil, a thread groove).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_screw_sweep(
         profile: &[ProfileSegment],
         origin: DVec3,
@@ -3343,6 +3531,7 @@ impl Body {
     /// (`ops::sweep::controlled::sweep_controlled`, the rail-law station
     /// sweep: the profile turns about the path to follow the rail and is
     /// scaled by the distance ratio against the start's, solid only).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_sweep_guided(
         profile: &[ProfileSegment],
         profile_normal: DVec3,
@@ -3354,6 +3543,7 @@ impl Body {
 
     /// The guided open-shell sweep on SolidCore: the rail-law station sweep
     /// with both end caps removed (the lateral surface body).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_sweep_guided_shell(
         profile: &[ProfileSegment],
         profile_normal: DVec3,
@@ -3368,6 +3558,7 @@ impl Body {
     /// the side, positive inner / negative outer; the corners extend
     /// linearly, both caps on; a corner the taper cannot build refuses
     /// honestly).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_extrude_draft(
         segments: &[ProfileSegment],
         direction: DVec3,
@@ -3383,6 +3574,7 @@ impl Body {
     /// THIS solidcore body's face removal (the `p5::remove_faces`
     /// semantics: the faces delete from a standing clone, no neighbour
     /// healing — the open-shell fork the caller annotates).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_remove_faces(&self, indices: &[usize]) -> Result<Body> {
         crate::solidcore::remove_faces_on(self, indices)
     }
@@ -3390,12 +3582,14 @@ impl Body {
     /// THIS solidcore SURFACE body thickened by `thickness` along its
     /// normals into a closed manifold solid (the crate's non-symmetric
     /// `SmApiShellBrepFull`; see `solidcore::thicken_sheet`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_thicken_sheet(&self, thickness: f64) -> Result<Body> {
         crate::solidcore::thicken_sheet(self, thickness)
     }
 
     /// THIS solidcore SURFACE body thickened symmetrically by `thickness`
     /// (half on each side of the sheet; see `solidcore::thicken_sheet_symmetric`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_thicken_sheet_symmetric(&self, thickness: f64) -> Result<Body> {
         crate::solidcore::thicken_sheet_symmetric(self, thickness)
     }
@@ -3403,6 +3597,7 @@ impl Body {
     /// THIS solidcore body's picked faces offset along their surface
     /// normals into a NEW body carrying only those faces (the strip plus
     /// `SmApiOffsetBrepFull`; see `solidcore::offset_sheet_faces`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_offset_sheet_faces(
         &self,
         face_indices: &[usize],
@@ -3413,6 +3608,7 @@ impl Body {
 
     /// Sew a set of solidcore SURFACE bodies into one (the crate's
     /// `stitch::sew`; see `solidcore::knit_bodies`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_knit_bodies(bodies: &[Body], tolerance: f64) -> Result<Body> {
         crate::solidcore::knit_bodies(bodies, tolerance)
     }
@@ -3420,6 +3616,7 @@ impl Body {
     /// Extend THIS solidcore sheet's picked boundary edges by `distance`
     /// (the crate's `extend_sheet`, one edge per call; see
     /// `solidcore::extend_sheet_edges`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_extend_sheet_edges(
         &self,
         edge_indices: &[usize],
@@ -3430,12 +3627,14 @@ impl Body {
 
     /// Untrim THIS solidcore surface body's holes (the crate's
     /// `untrim_face`; see `solidcore::untrim_holes_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_untrim_holes(&self, at: &[usize]) -> Result<Body> {
         crate::solidcore::untrim_holes_on(self, at)
     }
 
     /// Reverse every face of THIS solidcore SURFACE body (the crate's
     /// `SmFace::FlipFaceOrientation`; see `solidcore::reverse_faces_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_reverse_faces(&self) -> Result<Body> {
         crate::solidcore::reverse_faces_on(self)
     }
@@ -3443,12 +3642,14 @@ impl Body {
     /// Reverse the selected face occurrences of this solidcore SURFACE
     /// body (empty selection flips every face; see
     /// `solidcore::reverse_faces_selected_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_reverse_faces_selected(&self, face_indices: &[usize]) -> Result<Body> {
         crate::solidcore::reverse_faces_selected_on(self, face_indices)
     }
 
     /// Take THIS solidcore body's faces apart (the crate's
     /// `SmBrep::UnStitch`; see `solidcore::unstitch_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_unstitch(&self) -> Result<Body> {
         crate::solidcore::unstitch_on(self)
     }
@@ -3456,6 +3657,7 @@ impl Body {
     /// Build a ruled strip off one of THIS solidcore body's edges (the
     /// crate's `SmApiCreateLinearSweep` over the edge's own curve; see
     /// `solidcore::ruled_strip_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_ruled_strip(
         &self,
         edge: usize,
@@ -3467,12 +3669,14 @@ impl Body {
 
     /// Fill a closed solidcore profile with a planar FACE (the crate's
     /// `SmApiCreatePlanarFaces`; see `solidcore::patch_profile_solidcore`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_patch_profile(profile: &[crate::ProfileSegment]) -> Result<Body> {
         crate::solidcore::patch_profile_solidcore(profile)
     }
 
     /// Fill MULTIPLE closed profiles with planar faces (the first is the
     /// outer loop, the rest are holes); the SolidCore arm.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_patch_profiles(
         profiles: &[Vec<crate::ProfileSegment>],
     ) -> Result<Body> {
@@ -3482,6 +3686,7 @@ impl Body {
     /// Build a solidcore boundary patch face through 2 to 4 boundary
     /// curves (the crate's `ops::surface::ruled` / `ops::surface::boundary`;
     /// see `solidcore::boundary_patch_solidcore`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_boundary_patch(segments: &[crate::ProfileSegment]) -> Result<Body> {
         crate::solidcore::boundary_patch_solidcore(segments)
     }
@@ -3491,6 +3696,7 @@ impl Body {
     /// trimming (nested loops are voids), a cylinder or sphere patch through
     /// surface trimming over the analytic surface. The curved forms take a
     /// simply connected outer loop.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_surface_patch(
         surface: &crate::geom_math::Surface3,
         loops: &[Vec<DVec3>],
@@ -3501,6 +3707,7 @@ impl Body {
     /// Sew solidcore surface bodies into one shell (the reconstruction
     /// write-back's shell assembly; mirrors `Body::knit` without the record
     /// round-trip so chord-trimmed curved patches stay valid).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_sew_shell(bodies: &[Body]) -> Result<Body> {
         crate::solidcore::sew_shell_solidcore(bodies)
     }
@@ -3508,12 +3715,14 @@ impl Body {
     /// THIS solidcore face's plane normal when the face is planar
     /// (`None` for every other surface kind) — the authoring pick's read
     /// (see `solidcore::face_plane_normal_at`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_plane_normal(&self, index: usize) -> Result<Option<glam::DVec3>> {
         crate::solidcore::face_plane_normal_at(self, index)
     }
 
     /// One planar solidcore face's AREA centroid (the plate-mounting
     /// support-face read); `None` for a non-planar face or an unreadable loop.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_area_centroid(
         &self,
         face_index: usize,
@@ -3527,6 +3736,7 @@ impl Body {
     /// clone answers, the live body stays; the checked record rebuild
     /// returns the drafted body). The crate's typed refusals surface
     /// verbatim (see `solidcore::draft_faces_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_draft_faces(
         &self,
         face_indices: &[usize],
@@ -3551,6 +3761,7 @@ impl Body {
     /// standing clone answers, the live body stays; the checked record
     /// rebuild returns the moved body). The crate takes one distance for
     /// the whole selection (see `solidcore::move_faces_on`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_move_faces(
         &self,
         face_indices: &[usize],
@@ -3565,6 +3776,7 @@ impl Body {
     /// the remaining faces extend or trim to meet it — the standing clone
     /// answers, the live body stays; the checked record rebuild returns the
     /// moved body). See `solidcore::transform_face_on`.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_transform_face(
         &self,
         face_index: usize,
@@ -3585,6 +3797,7 @@ impl Body {
 
     /// THIS solidcore face's boundary LINE edges as world segments (the
     /// boolean-carry/rib read form; non-line curve kinds are skipped).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_line_segments(&self, index: usize) -> Result<Vec<[(f64, f64, f64); 2]>> {
         crate::solidcore::face_line_segments_at(self, index)
     }
@@ -3593,6 +3806,7 @@ impl Body {
     /// per readable edge, `samples_per_edge` uniform samples each) — the
     /// DXF flat projection's solidcore read (see
     /// `solidcore::boundary_edge_polylines`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_boundary_edge_polylines(
         &self,
         samples_per_edge: usize,
@@ -3602,6 +3816,7 @@ impl Body {
 
     /// A triangle soup rebuilt as a solidcore solid (`mesh_body` — the
     /// crate's mesh reconstruction; no OCCT-side twin).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_from_mesh(
         positions: &[glam::DVec3],
         triangles: &[[u32; 3]],
@@ -3614,6 +3829,7 @@ impl Body {
     /// curve forms (native ARC/CIRCLE for the Z-parallel analytic curves,
     /// the sampled polyline the fallback — see
     /// `solidcore::boundary_edge_curves_at`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_boundary_edge_curves(
         &self,
         samples_per_edge: usize,
@@ -3668,6 +3884,7 @@ impl Body {
     /// the boundary edges' end points — the split carry's deterministic
     /// piece order, the OCCT occurrence walk's `face_piece_key` read
     /// form).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_piece_key(&self, index: usize) -> Result<[i64; 3]> {
         crate::solidcore::face_piece_key_at(self, index)
     }
@@ -3678,6 +3895,7 @@ impl Body {
     /// the public `SurfaceKind` parameters, the same criteria family the
     /// OCCT arm runs — [`crate::occt::profile_features::
     /// revolve_wall_matches`]).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_revolve_face_matches(
         &self,
         segments: &[ProfileSegment],
@@ -3702,6 +3920,7 @@ impl Body {
     /// A lofted solid on the SolidCore backend through closed planar
     /// section rings, capped (the `create_skin_primitive` door; the OCCT
     /// arm of the same contract is `BRepOffsetAPIThruSections`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_loft(profiles: &[Vec<DVec3>], ruled: bool) -> Result<Body> {
         let rings: Vec<Vec<DVec3>> = profiles.to_vec();
         guard("solidcore loft", || crate::solidcore::loft_solid(&rings, ruled, true))
@@ -3709,6 +3928,7 @@ impl Body {
 
     /// The open lofted SHEET on the SolidCore backend (the surface loft):
     /// the same skin with the end caps OFF.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_loft_shell(profiles: &[Vec<DVec3>], ruled: bool) -> Result<Body> {
         let rings: Vec<Vec<DVec3>> = profiles.to_vec();
         guard("solidcore loft shell", || {
@@ -3720,6 +3940,7 @@ impl Body {
     /// and end handles (`solidcore_ops::sweep::loft_with_ends` /
     /// `loft_sheet_with_ends`): `cap_ends` true closes a solid, false answers
     /// the open sheet; at least one end must be square or drafted.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_loft_with_handles(
         profiles: &[Vec<DVec3>],
         cap_ends: bool,
@@ -3733,6 +3954,7 @@ impl Body {
 
     /// [`Body::solidcore_form`] with an explicit sampled path for the `pipe`
     /// primitive (2 to 128 points; empty = generator default path).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path(
         primitive: &str,
         width: f64,
@@ -3753,6 +3975,7 @@ impl Body {
     /// [`Body::solidcore_form_path`] with authored cage-edge creases: each
     /// `(midpoint, sharpness)` pair creases the nearest cage edge (midpoint
     /// within `tolerance` mm); sharpness is 0..=10 (10 = permanent).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_creased(
         primitive: &str,
         width: f64,
@@ -3783,6 +4006,7 @@ impl Body {
     /// [`Body::solidcore_form_path`] with authored control-point moves: each
     /// `(point, delta)` pair moves the nearest cage control (within
     /// `tolerance` mm) by `delta` before subdivision.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_control_moved(
         primitive: &str,
         width: f64,
@@ -3813,6 +4037,7 @@ impl Body {
     /// [`Body::solidcore_form_path`] with the primitive cage mirrored about
     /// the plane through `plane_origin` with `plane_normal` before
     /// subdivision (a mirrored form copy).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_mirrored(
         primitive: &str,
         width: f64,
@@ -3840,6 +4065,7 @@ impl Body {
     }
 
     /// Build the primitive control cage (the authoring form of a form body).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_build(
         primitive: &str,
         width: f64,
@@ -3855,6 +4081,7 @@ impl Body {
     }
 
     /// One Catmull-Clark refinement of an authored cage.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_refine(
         cage: &crate::solidcore::FormCage,
     ) -> Result<crate::solidcore::FormCage> {
@@ -3865,6 +4092,7 @@ impl Body {
 
     /// Split one cage edge (the midpoint becomes a control; adjacent quads
     /// split into two).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_insert_edge(
         cage: &crate::solidcore::FormCage,
         edge: (usize, usize),
@@ -3875,6 +4103,7 @@ impl Body {
     }
 
     /// Insert an edge ring (all edges parallel to the seed edge).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_insert_loop(
         cage: &crate::solidcore::FormCage,
         edge: (usize, usize),
@@ -3886,6 +4115,7 @@ impl Body {
     }
 
     /// Insert a face point and fan the face into triangles.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_insert_face_point(
         cage: &crate::solidcore::FormCage,
         face: usize,
@@ -3896,6 +4126,7 @@ impl Body {
     }
 
     /// Set one control point's absolute position.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_set_vertex(
         cage: &mut crate::solidcore::FormCage,
         index: usize,
@@ -3907,6 +4138,7 @@ impl Body {
     }
 
     /// Unweld one control (one copy per incident face).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_unweld(
         cage: &crate::solidcore::FormCage,
         index: usize,
@@ -3917,6 +4149,7 @@ impl Body {
     }
 
     /// Transform the whole cage (uniform scale + axis rotation + translation).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_transform(
         cage: &crate::solidcore::FormCage,
         translation: DVec3,
@@ -3930,6 +4163,7 @@ impl Body {
     }
 
     /// Pull (extrude) one quad face along its normal.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_pull(
         cage: &crate::solidcore::FormCage,
         face: usize,
@@ -3941,6 +4175,7 @@ impl Body {
     }
 
     /// Project every control onto a plane.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_project_plane(
         cage: &crate::solidcore::FormCage,
         origin: DVec3,
@@ -3952,6 +4187,7 @@ impl Body {
     }
 
     /// Match a cage to a reference cage (translation or bbox fit).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_match(
         target: &crate::solidcore::FormCage,
         reference: &crate::solidcore::FormCage,
@@ -3963,6 +4199,7 @@ impl Body {
     }
 
     /// Linear blend between two cages with matching topology.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_blend(
         target: &crate::solidcore::FormCage,
         reference: &crate::solidcore::FormCage,
@@ -3974,6 +4211,7 @@ impl Body {
     }
 
     /// Repair a cage (drop degenerate faces, merge near-duplicate points).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_repair(
         cage: &crate::solidcore::FormCage,
         tolerance: f64,
@@ -3982,6 +4220,7 @@ impl Body {
     }
 
     /// Edge/face quality of a cage.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_quality(
         cage: &crate::solidcore::FormCage,
     ) -> crate::solidcore::FormCageQuality {
@@ -3989,6 +4228,7 @@ impl Body {
     }
 
     /// Topology summary (Euler/genus/boundary loops).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_topology(
         cage: &crate::solidcore::FormCage,
     ) -> crate::solidcore::FormCageTopology {
@@ -3997,6 +4237,7 @@ impl Body {
 
     /// Subdivide an authored cage into a triangle-soup body. `creases` are
     /// `(a, b, sharpness)` edge keys (0..=10).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_from_cage(
         cage: &crate::solidcore::FormCage,
         levels: u32,
@@ -4009,6 +4250,7 @@ impl Body {
     }
 
     /// The cage's topology/geometry report.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_cage_report(
         cage: &crate::solidcore::FormCage,
         creases: &[(usize, usize, f64)],
@@ -4019,6 +4261,7 @@ impl Body {
     /// [`Body::solidcore_form_path`] with the primitive cage's control points
     /// offset along their incident face normals by `offset` mm before
     /// subdivision (the form shell/offset operation).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_with_offset(
         primitive: &str,
         width: f64,
@@ -4039,6 +4282,7 @@ impl Body {
 
     /// [`Body::solidcore_form_path`] with one control-cage face extruded
     /// along its outward normal by `distance` mm before subdivision.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_face_extrude(
         primitive: &str,
         width: f64,
@@ -4060,6 +4304,7 @@ impl Body {
 
     /// [`Body::solidcore_form_path_face_extrude`] with an explicit world
     /// extrusion direction instead of the cage face normal.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_face_extrude_along(
         primitive: &str,
         width: f64,
@@ -4090,6 +4335,7 @@ impl Body {
 
     /// [`Body::solidcore_form_path`] with the cage made symmetric about the
     /// plane through `plane_origin` with `plane_normal` before subdivision.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_symmetrize(
         primitive: &str,
         width: f64,
@@ -4122,6 +4368,7 @@ impl Body {
 
     /// [`Body::solidcore_form_path_face_extrude_along`] for several control
     /// cage faces at once.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_faces_extrude_along(
         primitive: &str,
         width: f64,
@@ -4153,6 +4400,7 @@ impl Body {
 
     /// [`Body::solidcore_form_path_faces_extrude_along`] with the first
     /// selected cage face's normal as the extrusion direction.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form_path_faces_extrude(
         primitive: &str,
         width: f64,
@@ -4186,6 +4434,7 @@ impl Body {
     /// Catmull-Clark smoothing steps, triangulated into a triangle-soup
     /// body). `width`/`depth`/`height` follow the primitive semantics
     /// documented on `solidcore::form_body`.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_form(
         primitive: &str,
         width: f64,
@@ -4203,6 +4452,7 @@ impl Body {
     /// by mapping its face `base_face` onto `control`'s face
     /// `control_face`; `scale` blends (0 = identity, 1 = full target).
     /// Face indices are the bodies' arena ordinals.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_morph_by_surface(
         &self,
         base_face: usize,
@@ -4218,6 +4468,7 @@ impl Body {
     /// The surface-to-surface morph with explicit options (directional
     /// projection, Translate map mode, UV re-parameterization). Same
     /// contract as [`Body::solidcore_morph_by_surface`].
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_morph_by_surface_with(
         &self,
         base_face: usize,
@@ -4244,6 +4495,7 @@ impl Body {
     /// piece's swept volume is taken from where the last one ended and the
     /// pieces are united; an arc of a body that is not a solid of revolution
     /// about the arc's axis refuses honestly. SolidCore bodies only.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_swept_volume_along(&self, path: &[SweptPathPiece]) -> Result<Body> {
         let path: Vec<SweptPathPiece> = path.to_vec();
         guard("solidcore swept volume along", || {
@@ -4255,6 +4507,7 @@ impl Body {
     /// engine (`solidcore_ops::foot_blend::foot_blend_body`): a solid bead of
     /// its own (the body is only read) with the two legs and the arc sagitta
     /// (0 = straight chord). The edge index is the arena ordinal.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_foot_blend(
         &self,
         edge_index: usize,
@@ -4275,6 +4528,7 @@ impl Body {
     /// `leg_a`, `leg_b` with arc `sagitta` (0 = flat chord), over the optional
     /// spans (fractions per edge; empty = whole edges), square ends. Returns
     /// the separate bead body.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_weld_bead(
         &self,
         edges: &[usize],
@@ -4293,6 +4547,7 @@ impl Body {
     /// Split record edges of this SolidCore body at points on them (SolidCore
     /// trim `split_edges_at`): each `(edge, point)` puts a vertex inside that
     /// edge and makes it two pieces on its own curve; returns the new body.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_split_edges_at(&self, cuts: &[(usize, [f64; 3])]) -> Result<Body> {
         let cuts = cuts.to_vec();
         guard("solidcore split edge", || {
@@ -4302,6 +4557,7 @@ impl Body {
 
     /// Join the two collinear/tangent edges meeting at each record vertex in
     /// `vertices` of this SolidCore body (SolidCore stitch `join_edges_at`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_join_edges_at(&self, vertices: &[usize]) -> Result<Body> {
         let vertices = vertices.to_vec();
         guard("solidcore join edges", || {
@@ -4314,6 +4570,7 @@ impl Body {
     /// `bead::weld_among` `Placed::Meet`), sized by legs `leg_a`, `leg_b` with
     /// arc `sagitta` (0 = flat chord), optional spans and square ends.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_weld_bead_meet(
         &self,
         face_a: usize,
@@ -4335,6 +4592,7 @@ impl Body {
     /// The two faces of record edge `edge` of this SolidCore body, each with
     /// how far its outward normal at the edge's middle faces along `dir`
     /// (SolidCore blend `edge_faces_along`): `(face_index, cosine)` pairs.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_edge_faces_along(
         &self,
         edge: usize,
@@ -4347,6 +4605,7 @@ impl Body {
 
     /// Whether every record edge in `edges` of this SolidCore body meets at
     /// the same wedge angle at its middle (SolidCore blend `edges_share_wedge`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_edges_share_wedge(&self, edges: &[usize]) -> Result<bool> {
         let edges = edges.to_vec();
         guard("solidcore edges share wedge", || {
@@ -4356,6 +4615,7 @@ impl Body {
 
     /// The record-order vertex positions of this SolidCore body (index i is
     /// record vertex i, as `solidcore_join_edges_at` takes).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_vertex_positions(&self) -> Result<Vec<[f64; 3]>> {
         guard("solidcore vertex positions", || {
             crate::solidcore::vertex_positions(self)
@@ -4364,6 +4624,7 @@ impl Body {
 
     /// The record edge indices this SolidCore body leaves open (edges used
     /// by exactly one face; empty for a closed manifold solid).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_open_edges(&self) -> Result<Vec<usize>> {
         guard("solidcore open edges", || {
             crate::solidcore::open_edges_on(self)
@@ -4373,6 +4634,7 @@ impl Body {
     /// Remove a round, or chain of adjacent rounds, named by record face
     /// index from this SolidCore body (SolidCore blend `delete_fillet_chain`),
     /// healing the neighbouring faces back to a sharp edge.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_delete_fillet_chain(&self, faces: &[usize]) -> Result<Body> {
         let faces = faces.to_vec();
         guard("solidcore delete fillet", || {
@@ -4383,6 +4645,7 @@ impl Body {
     /// Whether every point of `points` lies inside the wall `thickness` thick
     /// between record faces `faces` of this SolidCore body (SolidCore
     /// `offset_wall::offset_wall_holds`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_points_in_wall(
         &self,
         faces: [usize; 2],
@@ -4400,6 +4663,7 @@ impl Body {
     /// crossing it (SolidCore `split::split_body_by_sheet`): the sheet's face
     /// `sheet_face` (its record index) orients the sides, returning
     /// `(behind, front)` or `None` when the sheet does not divide the body.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_split_body_by_sheet(
         &self,
         sheet: &Body,
@@ -4414,6 +4678,7 @@ impl Body {
     /// SolidCore body and heal the opening by extending its neighbours into
     /// the loop (SolidCore trim `remove_extending_neighbours_retrying`), e.g.
     /// filling a pocket. A selection that cannot close is an error.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_remove_faces_healing(&self, faces: &[usize]) -> Result<Body> {
         let faces = faces.to_vec();
         guard("solidcore remove faces healing", || {
@@ -4424,6 +4689,7 @@ impl Body {
     /// Remove a selected ring groove named by record face indices from this
     /// SolidCore body (SolidCore trim `remove_ring_groove`), closing the
     /// neighbouring annular supports across the groove.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_remove_ring_groove(&self, faces: &[usize]) -> Result<Body> {
         let faces = faces.to_vec();
         guard("solidcore remove ring groove", || {
@@ -4431,9 +4697,93 @@ impl Body {
         })
     }
 
+    /// Merge co-surface faces and edges across the shape (the OCCT
+    /// `ShapeUpgrade_UnifySameDomain` door): `unify_edges`/`unify_faces`
+    /// select the entity kinds, `concat_bsplines` joins adjacent B-spline
+    /// pieces. Kernel-neutral; the selected kernel that lacks the upgrade
+    /// answers `BackendUnsupported`.
+    pub fn unify_same_domain(
+        &self,
+        unify_edges: bool,
+        unify_faces: bool,
+        concat_bsplines: bool,
+    ) -> Result<Body> {
+        if self.is_occt_rust() {
+            let payload = crate::repr::lock_occt_rust(self);
+            let mut roots = Vec::with_capacity(payload.roots.len());
+            for root in &payload.roots {
+                let mut unify = occt_shapeupgrade::UnifySameDomain::from_shape(
+                    root.clone(),
+                    unify_edges,
+                    unify_faces,
+                    concat_bsplines,
+                );
+                unify.build();
+                roots.push(unify.shape().clone());
+            }
+            return Ok(crate::occt_payload::body_from_thrivima(roots));
+        }
+        Err(GeometryError::BackendUnsupported(
+            "unify_same_domain: the selected kernel does not carry ShapeUpgrade".to_string(),
+        ))
+    }
+
+    /// Divide every closed edge into `number` points (OCCT
+    /// `ShapeUpgrade_ShapeDivideClosedEdges`). `number` is the number of
+    /// splits per closed edge, at least 2. Kernel-neutral; a kernel without
+    /// the ShapeUpgrade door answers `BackendUnsupported`.
+    pub fn split_closed_edges(&self, number: i32) -> Result<Body> {
+        if number < 2 {
+            return Err(GeometryError::Invalid(
+                "split_closed_edges: number must be at least 2".into(),
+            ));
+        }
+        if self.is_occt_rust() {
+            let payload = crate::repr::lock_occt_rust(self);
+            let mut roots = Vec::with_capacity(payload.roots.len());
+            for root in &payload.roots {
+                let mut divide =
+                    occt_shapeupgrade::ShapeDivideClosedEdges::from_shape(root.clone());
+                divide.set_nb_split_points(number);
+                // `perform` returns false when there is nothing to divide;
+                // the result then carries the input, so keep going.
+                let _ = divide.perform(true);
+                let out = divide.result().clone();
+                roots.push(if out.is_null() { root.clone() } else { out });
+            }
+            return Ok(crate::occt_payload::body_from_thrivima(roots));
+        }
+        Err(GeometryError::BackendUnsupported(
+            "split_closed_edges: the selected kernel does not carry ShapeUpgrade".to_string(),
+        ))
+    }
+
+    /// Split edges/faces at continuity breaks (OCCT
+    /// `ShapeUpgrade_ShapeDivideContinuity`). Kernel-neutral.
+    pub fn split_at_continuity(&self) -> Result<Body> {
+        if self.is_occt_rust() {
+            let payload = crate::repr::lock_occt_rust(self);
+            let mut roots = Vec::with_capacity(payload.roots.len());
+            for root in &payload.roots {
+                let mut divide =
+                    occt_shapeupgrade::ShapeDivideContinuity::from_shape(root.clone());
+                // False means "no continuity break to divide"; the result
+                // is still the input shape.
+                let _ = divide.perform(true);
+                let out = divide.result().clone();
+                roots.push(if out.is_null() { root.clone() } else { out });
+            }
+            return Ok(crate::occt_payload::body_from_thrivima(roots));
+        }
+        Err(GeometryError::BackendUnsupported(
+            "split_at_continuity: the selected kernel does not carry ShapeUpgrade".to_string(),
+        ))
+    }
+
     /// Merge co-surface faces of this SolidCore body across their shared
     /// edges (`keep_edges` are record edge indices not to cross; empty lets
     /// the kernel merge every mergeable edge).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_merge_faces(&self, keep_edges: &[usize]) -> Result<Body> {
         let keep = keep_edges.to_vec();
         guard("solidcore merge faces", || {
@@ -4446,6 +4796,7 @@ impl Body {
     /// optionally with a falloff `(radius, shape)` so neighbouring control
     /// points follow by weight; tied points follow; edges and neighbours are
     /// rebuilt). Returns the modified body; bounds and materials are checked.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_move_face_net(
         &self,
         face_index: usize,
@@ -4458,6 +4809,7 @@ impl Body {
         })
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_move_face_cvs_delta(
         &self,
         face_index: usize,
@@ -4472,6 +4824,7 @@ impl Body {
     /// Rebuild a one-face SolidCore sheet to new B-spline degrees and span
     /// counts (SolidCore `surface_cvs::rebuild`), certified within `tol`;
     /// returns the refitted sheet and the kernel's distance bound.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_rebuild_surface_sheet(
         &self,
         deg_u: usize,
@@ -4491,6 +4844,7 @@ impl Body {
     /// `held` in a measure the order holds. Returns the matched sheet and the
     /// seam bounds after the match.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_match_surface_plane(
         &self,
         edge: usize,
@@ -4521,6 +4875,7 @@ impl Body {
     /// sheet with spread `blend`, refusing seams worse than `held`. Returns
     /// the matched sheet and the seam bounds after the match.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_match_surface_edge(
         &self,
         edge: usize,
@@ -4549,6 +4904,7 @@ impl Body {
     /// seam between two faces of this SolidCore body): `stations` stations
     /// per seam (3..=257), judged against `tolerances` at those stations, with
     /// the kernel's proved G1-all-along verdict per seam.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_seam_continuity(
         &self,
         edges: &[usize],
@@ -4564,6 +4920,7 @@ impl Body {
     /// The face's own B-spline surface net info (SolidCore
     /// `surface_cvs::face_surface_net`: rows/cols, rational, trimmed,
     /// same-sense; refuses a plane/analytic face by kind).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_surface_net(
         &self,
         face_index: usize,
@@ -4577,6 +4934,7 @@ impl Body {
     /// Check the control net of one face of this SolidCore body (SolidCore
     /// `surface_cvs::face_net_check`): nearly coincident point pairs, uneven
     /// crease runs, and the knots removable within `tol` at `max_points`.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_net_check(
         &self,
         face_index: usize,
@@ -4593,6 +4951,7 @@ impl Body {
     /// (SolidCore `offset_wall::offset_walls`): each pair's thickness range,
     /// offset-wall relation, whole-sides flag and refusal words.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_wall_pairs(
         &self,
         faces: &[usize],
@@ -4619,6 +4978,7 @@ impl Body {
     /// The record face a point lies on (SolidCore pick `face_at`: the
     /// kernel's classification within `reach`; `None` off the body or on an
     /// edge/vertex).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_at(&self, point: [f64; 3], reach: f64) -> Result<Option<usize>> {
         guard("solidcore face at", || {
             crate::solidcore::face_at_point(self, point, reach)
@@ -4629,6 +4989,7 @@ impl Body {
     /// where the kernel proves one surface continues (SolidCore pick
     /// `faces_on_one_surface`), not crossing `keep_edges`; returns record face
     /// indices, seeds first.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_faces_on_one_surface(
         &self,
         faces: &[usize],
@@ -4643,6 +5004,7 @@ impl Body {
 
     /// The tight bounding box `([min], [max])` of one record face of this
     /// SolidCore body (SolidCore probe `face_box`); `None` when unreadable.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_box(&self, face_index: usize) -> Result<Option<([f64; 3], [f64; 3])>> {
         guard("solidcore face box", || {
             crate::solidcore::face_box_on(self, face_index)
@@ -4652,6 +5014,7 @@ impl Body {
     /// Probe record face `face` at `point` on this SolidCore body (SolidCore
     /// probe `outward_normal`, `principal_curvatures`, `lies_on_face`,
     /// `within_outline`, `planar`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_surface_probe(
         &self,
         face: usize,
@@ -4666,6 +5029,7 @@ impl Body {
     /// Cast a ray from `origin` along `direction` against this SolidCore body
     /// (SolidCore probe `ray_hits`): the faces it meets, their points and
     /// distances along the ray.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_ray_hits(
         &self,
         origin: [f64; 3],
@@ -4679,6 +5043,7 @@ impl Body {
     /// The record edges of this SolidCore body that lie in inside corners
     /// where a foot or weld bead can sit (SolidCore `bead::inside_corners` and
     /// `pair_angle`): each edge's corner face pairs and the face angle there.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_inner_corner_edges(&self) -> Result<Vec<InnerCornerEdge>> {
         guard("solidcore inner corners", || {
             crate::solidcore::inner_corner_edges(self)
@@ -4688,6 +5053,7 @@ impl Body {
     /// Grow record edges `edges` of this SolidCore body along tangentially
     /// continuing edges at shared vertices (SolidCore blend `tangent_chain`)
     /// within `angle_rad`: the seeds first, then each continuing edge.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_tangent_edges(
         &self,
         edges: &[usize],
@@ -4703,6 +5069,7 @@ impl Body {
     /// edges (SolidCore `tangent::tangent_face_chain_ordered`) within
     /// `angle_rad`: the seeds first, then every face reached across a smooth
     /// edge.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_tangent_faces(
         &self,
         faces: &[usize],
@@ -4718,6 +5085,7 @@ impl Body {
     /// exact trimmed entity at `point` (SolidCore `pick::stored_face` /
     /// `stored_edge`; allowance = 1e-3 of the exact body box diagonal, at
     /// least 1e-3 and the record tolerance). At least one of face/edge needed.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_stored_pick_check(
         &self,
         face: Option<usize>,
@@ -4732,6 +5100,7 @@ impl Body {
     /// What a pick `point` for the end of an extrusion along `direction`
     /// stands for when near an edge of this SolidCore body (SolidCore
     /// `pick::edge_end`, tolerance positive and below 1e6).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_edge_end(
         &self,
         point: [f64; 3],
@@ -4746,6 +5115,7 @@ impl Body {
     /// Whether two planar faces of this SolidCore body face each other across
     /// material (SolidCore `face_pair::facing_planes`): their wall thickness
     /// and halfway plane; `None` when they are not opposite across material.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_facing_planes(
         &self,
         face_a: usize,
@@ -4759,6 +5129,7 @@ impl Body {
     /// Whether two planar faces of this SolidCore body form a drafted wall
     /// (SolidCore `face_pair::drafted_planes`): the draft angle in degrees and
     /// the bisector plane; `None` when parallel or not pointing apart.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_drafted_planes(
         &self,
         face_a: usize,
@@ -4772,6 +5143,7 @@ impl Body {
     /// The length of record edge `edge` of this SolidCore body inside each of
     /// `spans` (`(from, to)` fractions of its length, in order; SolidCore
     /// `bead::span_lengths`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_edge_span_lengths(
         &self,
         edge: usize,
@@ -4786,6 +5158,7 @@ impl Body {
     /// Pick the face, edge and vertex nearest `point` within `tolerance`
     /// (SolidCore `pick`: trimmed faces, edges, vertices; the native list
     /// indices the other SolidCore prompts take).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_pick_at(&self, point: [f64; 3], tolerance: f64) -> Result<PickSummary> {
         guard("solidcore pick", || {
             crate::solidcore::pick_summary(self, point, tolerance)
@@ -4795,6 +5168,7 @@ impl Body {
     /// The curvature comb of record edge `edge` of this SolidCore body:
     /// `teeth` teeth (2..=2000) at even steps of the edge curve over the edge,
     /// the ends included, each the kernel's curvature vector there.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_edge_comb(&self, edge: usize, teeth: usize) -> Result<Vec<EdgeCombTooth>> {
         guard("solidcore edge comb", || {
             crate::solidcore::edge_comb(self, edge, teeth)
@@ -4804,6 +5178,7 @@ impl Body {
     /// The control-net summary of one face of THIS body (SolidCore
     /// surface_cvs `face_net`: a plane/analytic face is expressed through its
     /// exact editable sheet). The face index is the arena ordinal.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_net(&self, face_index: usize) -> Result<SurfaceNetSummary> {
         guard("solidcore face net", || {
             crate::solidcore::face_net_summary(self, face_index)
@@ -4812,6 +5187,7 @@ impl Body {
 
     /// The control-point grid positions of one face of this SolidCore body
     /// (row-major u then v; point `i * cols + j` is grid position `(i, j)`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_net_points(&self, face_index: usize) -> Result<Vec<[f64; 3]>> {
         guard("solidcore face net points", || {
             crate::solidcore::face_net_points(self, face_index)
@@ -4820,6 +5196,7 @@ impl Body {
 
     /// Preview the SolidCore tolerance-defect heal on this body without
     /// modifying it (SolidCore `heal::heal_tolerance_defects` report counts).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_heal_tolerance_preview(&self) -> Result<HealToleranceSummary> {
         guard("solidcore heal preview", || {
             crate::solidcore::heal_tolerance_preview(self)
@@ -4829,6 +5206,7 @@ impl Body {
     /// Preview the named heal mode on this body without modifying it
     /// (SolidCore heal reports): `tolerance`, `gaps` (with `max_gap`),
     /// `cusps` or `seams`.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_heal_mode_preview(
         &self,
         mode: &str,
@@ -4842,6 +5220,7 @@ impl Body {
 
     /// Run the SolidCore full-body check on THIS body at `level`
     /// ("basic", "geometry" or "all"; `CheckLevel`). SolidCore bodies only.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_check(&self, level: &str) -> Result<CheckSummary> {
         let level = level.to_string();
         guard("solidcore check", || crate::solidcore::check_body(self, &level))
@@ -4851,6 +5230,7 @@ impl Body {
     /// this SolidCore body: the face is developed at `depth` (target edge
     /// bound `target`), the point `flat` in that chart folds onto the surface
     /// at normal offset `at`.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_fold_point(
         &self,
         face_index: usize,
@@ -4867,6 +5247,7 @@ impl Body {
     /// Lay several connected developable faces of this SolidCore body flat
     /// together and build one planar sheet in the XY plane (z = 0) from their
     /// flat loops (SolidCore `develop::flatten_faces` + `create_planar_faces`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_develop_faces_sheet(
         &self,
         faces: &[usize],
@@ -4882,6 +5263,7 @@ impl Body {
     /// Lay several developable faces of this SolidCore body flat together
     /// (SolidCore `develop::flatten_faces`): each face's flat loop/edge counts
     /// and largest certified edge bound, in input order.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_develop_faces(
         &self,
         faces: &[usize],
@@ -4898,6 +5280,7 @@ impl Body {
     /// single-loop sheet in the XY plane (z = 0) from the flat loop
     /// (SolidCore develop + planar patch). The face index is the arena
     /// ordinal; curved flat edges are polyline-sampled.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_develop_face_sheet(
         &self,
         face_index: usize,
@@ -4914,6 +5297,7 @@ impl Body {
     /// cone / certified-flat B-spline faces). `depth` is the neutral surface
     /// depth along the face's natural normal, `target` the edge bound (mm,
     /// positive). The face index is the arena ordinal.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_develop_face(
         &self,
         face_index: usize,
@@ -4928,6 +5312,7 @@ impl Body {
     /// Whether THIS body's material is its own mirror image in the plane
     /// through `origin` square to `normal` (SolidCore exact mirror-symmetry
     /// check: join, reflect, subtract). SolidCore bodies only.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_mirror_symmetric(&self, origin: DVec3, normal: DVec3) -> Result<bool> {
         guard("solidcore mirror symmetric", || {
             crate::solidcore::mirror_symmetric(
@@ -4941,6 +5326,7 @@ impl Body {
     /// THIS body's like features on the SolidCore query engine: round holes
     /// and bosses grouped by size (the kernel's own grouping rules at the
     /// body's tolerance). SolidCore bodies only; OCCT bodies refuse.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_like_features(&self) -> Result<Vec<RoundFeatureGroup>> {
         guard("solidcore like features", || {
             crate::solidcore::like_features_summary(self)
@@ -4951,6 +5337,7 @@ impl Body {
     /// (`solidcore_ops::heal::heal_tolerance_defects`). Returns a fresh
     /// body (the healed copy when the full check proved it strictly better,
     /// else an equivalent clone). SolidCore bodies only.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_heal(&self) -> Result<Body> {
         guard("solidcore heal", || crate::solidcore::heal_body(self))
     }
@@ -4959,6 +5346,7 @@ impl Body {
     /// engine (`solidcore_ops::heal::repair_bad_gaps`). Returns a fresh body
     /// (the repaired copy when strictly better, else an equivalent clone).
     /// SolidCore bodies only.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_heal_gaps(&self, max_gap: f64) -> Result<Body> {
         guard("solidcore heal gaps", || {
             crate::solidcore::heal_gaps(self, max_gap)
@@ -4967,6 +5355,7 @@ impl Body {
 
     /// Heal THIS body's curve-cusp defects on the SolidCore heal engine
     /// (`solidcore_ops::heal::heal_curve_cusps`). Returns a fresh body.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_heal_curve_cusps(&self) -> Result<Body> {
         guard("solidcore heal cusps", || {
             crate::solidcore::heal_curve_cusps(self)
@@ -4976,6 +5365,7 @@ impl Body {
     /// Heal THIS body's periodic-surface seam defects on the SolidCore heal
     /// engine (`solidcore_ops::heal::heal_periodic_seams`). Returns a fresh
     /// body.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_heal_periodic_seams(&self) -> Result<Body> {
         guard("solidcore heal seams", || {
             crate::solidcore::heal_periodic_seams(self)
@@ -4986,6 +5376,7 @@ impl Body {
     /// swept-volume engine: `solidcore_ops::swept_volume::swept_volume`).
     /// Slide/turn/screw envelopes; a motion that moves nothing, a whole turn
     /// or an uncertified face kind refuses honestly. SolidCore bodies only.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_swept_volume(&self, motion: &SweptMotion) -> Result<Body> {
         let motion = *motion;
         guard("solidcore swept volume", || {
@@ -4996,6 +5387,7 @@ impl Body {
     /// This body mirrored about the plane (`plane_origin`, `plane_normal`)
     /// on the SolidCore backend (the `SmBrep::Mirror` door; the answer is
     /// a fresh body — the input is untouched).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_mirrored(
         &self,
         plane_origin: DVec3,
@@ -5009,6 +5401,7 @@ impl Body {
     /// A constant-radius fillet along the selected edges of this body on
     /// the SolidCore backend (the `SmApiCreateFillet` door; the selection
     /// is the arena-order edge occurrence ordinals).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_fillet(&self, edge_indices: &[usize], radius: f64) -> Result<Body> {
         guard("solidcore fillet", || {
             crate::solidcore::fillet_edges_on(self, edge_indices, radius)
@@ -5018,6 +5411,7 @@ impl Body {
     /// A constant-distance chamfer along the selected edges of this body
     /// on the SolidCore backend (the `SmApiChamferFillet` tail driven over
     /// the selection through the public session API).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_chamfer(&self, edge_indices: &[usize], distance: f64) -> Result<Body> {
         guard("solidcore chamfer", || {
             crate::solidcore::chamfer_edges_on(self, edge_indices, distance)
@@ -5030,6 +5424,7 @@ impl Body {
     /// `Add(Dis1, Dis2, E, F)` form's named side), `distance2` along each
     /// edge's other face. The LEG convention (no width conversion — the
     /// `ChamferSize::Distances` semantics).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_chamfer_asymmetric(
         &self,
         edge_indices: &[usize],
@@ -5053,6 +5448,7 @@ impl Body {
     /// arena-order face ordinal), `angle` in radians between the chamfer
     /// face and that support face — the OCCT `AddDA(Dis, Angle, E, F)`
     /// form's named side.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_chamfer_distance_angle(
         &self,
         edge_indices: &[usize],
@@ -5074,6 +5470,7 @@ impl Body {
     /// The hollowed body on the SolidCore backend (the `SmApiShellBrepFull`
     /// door): `thickness` grows INWARD, `open_face_indices` are the faces
     /// REMOVED to open the shell (arena-order face occurrence ordinals).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_shell(
         &self,
         thickness: f64,
@@ -5088,6 +5485,7 @@ impl Body {
     /// `blend_surface::fillet_sheets`): returns the fillet sheet and, when
     /// `trim` is true, the two sheets cut back along the contact curves.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_fillet_sheets(
         &self,
         other: &Body,
@@ -5115,6 +5513,7 @@ impl Body {
     /// `blend_surface::blend_edges`), holding `continuity_a` and
     /// `continuity_b` at the two seams.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_blend_sheet_edges(
         &self,
         edge: usize,
@@ -5147,6 +5546,7 @@ impl Body {
     /// named by `sides` (SolidCore `blend_surface::fillet_crossing`): returns
     /// the fillet sheet and, when `trim` is true, the cut sheets.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_fillet_crossing(
         &self,
         other: &Body,
@@ -5166,6 +5566,7 @@ impl Body {
 
     /// Extend the picked boundary edges of this SolidCore sheet by `distance`
     /// with an explicit continuation mode (SolidCore `extend::extend_sheet`).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_extend_sheet_edges_with_continuation(
         &self,
         edge_indices: &[usize],
@@ -5186,6 +5587,7 @@ impl Body {
     /// Restore one face's OUTER boundary to its surface's natural box
     /// (SolidCore `untrim::untrim_face` with `outer = true`); the body must
     /// be a sheet.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_untrim_outer(&self, face_index: usize) -> Result<Body> {
         guard("solidcore untrim outer", || {
             crate::solidcore::untrim_outer_on(self, face_index)
@@ -5195,6 +5597,7 @@ impl Body {
     /// Trim this SolidCore sheet by another sheet (SolidCore
     /// `trim::trim_sheet`): the cutter splits the sheet into regions; only
     /// the regions containing one of `points` survive.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_trim_sheet_by_sheet(
         &self,
         sheet: &Body,
@@ -5211,6 +5614,7 @@ impl Body {
 
     /// Split the chosen faces of this SolidCore solid by a one-face sheet
     /// body (SolidCore `split::split_faces`); the solid stays closed.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_split_faces_by_sheet(
         &self,
         faces: &[usize],
@@ -5224,6 +5628,7 @@ impl Body {
 
     /// The outward shell: the wall grows outside the source solid (the
     /// opening faces are still removed).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_shell_outward(
         &self,
         thickness: f64,
@@ -5237,6 +5642,7 @@ impl Body {
     /// This body scaled PER-AXIS about `origin` on the SolidCore backend
     /// (the `p5::transform` Vec3-scale form — the kernel turns the
     /// analytic surfaces to NURBS itself when the factors differ).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_scale_factors(
         &self,
         factors: [f64; 3],
@@ -5252,6 +5658,7 @@ impl Body {
     /// `base_radius` law, two = the linear law, three or more the
     /// interpolating B-spline law).
     #[allow(clippy::type_complexity)]
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_fillet_variable(
         &self,
         edge_indices: &[usize],
@@ -5271,6 +5678,7 @@ impl Body {
     /// The world plane (origin, outward normal) of the arena-order face
     /// `index` on the SolidCore backend, when that face's surface is a
     /// plane — the UpToFace target probe.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_plane(&self, index: usize) -> Option<(DVec3, DVec3)> {
         crate::solidcore::face_plane_at(self, index)
     }
@@ -5696,6 +6104,7 @@ impl Body {
     /// silent approximation — the arm's refusals surface verbatim. This
     /// is the solidcore body's graduation from the container ASCII
     /// bridge: `导出 STEP` answers STEP on BOTH backends.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_step_text(&self) -> Result<String> {
         guard("solidcore step text", || {
             if !self.is_solidcore() {
@@ -5714,6 +6123,7 @@ impl Body {
     /// part workbench `analysis_view::sample_body`'s second-backend
     /// mirror; a surface-less face and a degenerate sample skip — the
     /// caller carries the empty-body refusal).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_curvature_samples(
         &self,
         grid: usize,
@@ -5734,6 +6144,7 @@ impl Body {
     /// own parameter box, the grid side and the uv-tagged samples. The
     /// part workbench's per-face curvature report and the isocurve view's
     /// row reconstruction read the grouping.
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_face_curvature_grids(
         &self,
         grid: usize,
@@ -5755,6 +6166,7 @@ impl Body {
     /// subset answers whole, a spline scene refuses structured — its
     /// silhouettes are missing and its occlusion only uncertain, so the
     /// caller renders the degradation note it carries).
+    #[cfg(feature = "kernel-solidcore")]
     pub fn solidcore_outline_segments(
         &self,
         dir: glam::DVec3,
@@ -6740,6 +7152,7 @@ mod facade_doors_tests {
         );
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn the_extrema_doors_answer_distance_and_closest_points() {
         let a = box_body();
@@ -6818,6 +7231,7 @@ mod facade_doors_tests {
         assert!((best - 5.0).abs() < 1e-7, "the nearest edge point is 5 away, got {best}");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn the_face_uv_and_outer_wire_doors_answer() {
         let body = box_body();
@@ -6861,6 +7275,7 @@ mod facade_doors_tests {
         assert!(sc.face_outer_wire(0).is_none());
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn the_lanes_answer_none_where_the_backend_has_none() {
         // Solidcore: BRepCheck has no lane yet; classification runs the
@@ -6898,6 +7313,7 @@ mod thread_spec_tests {
     /// The catalogue reads the standard designations: M10x1.5 is 10 mm major,
     /// 1.5 mm pitch, 5H/8 deep, 60 degrees; 1/4-20 UNC is 6.35 mm major and
     /// 1.27 mm pitch (25.4 / 20).
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn thread_spec_reads_metric_and_inch_designations() {
         let m = thread_spec("M10x1.5").expect("M10x1.5");
@@ -6928,6 +7344,7 @@ mod thread_spec_tests {
     }
 
     /// An unreadable designation is a structured error naming the input.
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn thread_spec_refuses_an_unknown_designation() {
         let err = thread_spec("not-a-thread").unwrap_err().to_string();
@@ -7121,5 +7538,38 @@ impl Body {
             crate::occt_payload::thrivima_pipe_shell(profile, spine, make_solid)
                 .map(crate::occt_payload::OcctRustPayload::into_body)
         })
+    }
+}
+
+#[cfg(not(feature = "kernel-solidcore"))]
+include!("solidcore_stub_impl.rs");
+
+include!("neutral_dispatch_1.rs");
+include!("neutral_dispatch_2.rs");
+
+#[cfg(test)]
+mod shape_upgrade_tests {
+    use super::*;
+    use glam::DVec3;
+
+    #[test]
+    fn split_closed_edges_divides_a_cylinder_rim() {
+        let body = Body::thrivima_cylinder(DVec3::ZERO, DVec3::Z, DVec3::X, 5.0, 10.0)
+            .expect("cylinder");
+        let before = body.edge_count();
+        let out = body.split_closed_edges(4).expect("split closed edges");
+        assert!(
+            out.edge_count() > before,
+            "closed-edge division added edges: {before} -> {}",
+            out.edge_count()
+        );
+        assert_eq!(out.face_count(), body.face_count());
+    }
+
+    #[test]
+    fn split_at_continuity_accepts_a_box() {
+        let body = Body::thrivima_box(10.0, 6.0, 4.0).expect("box");
+        let out = body.split_at_continuity().expect("continuity split");
+        assert!(out.edge_count() >= body.edge_count());
     }
 }

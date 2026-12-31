@@ -120,6 +120,7 @@ pub(crate) fn loft_to_point_occt(
     Ok(body)
 }
 
+#[cfg(feature = "kernel-solidcore")]
 fn solidcore_curve(segment: &ProfileSegment) -> Result<solidcore_ops::sweep::Curve, GeometryError> {
     use solidcore_ops::sweep::Curve;
     Ok(match segment {
@@ -197,6 +198,7 @@ fn solidcore_curve(segment: &ProfileSegment) -> Result<solidcore_ops::sweep::Cur
     })
 }
 
+#[cfg(feature = "kernel-solidcore")]
 fn loft_to_point_solidcore_impl(
     profile: &[ProfileSegment],
     apex: DVec3,
@@ -230,6 +232,7 @@ fn loft_to_point_solidcore_impl(
     Ok(out)
 }
 
+#[cfg(feature = "kernel-solidcore")]
 pub(crate) fn loft_to_point_solidcore(
     profile: &[ProfileSegment],
     apex: DVec3,
@@ -237,6 +240,7 @@ pub(crate) fn loft_to_point_solidcore(
     loft_to_point_solidcore_impl(profile, apex, false)
 }
 
+#[cfg(feature = "kernel-solidcore")]
 pub(crate) fn loft_to_point_tangent_solidcore(
     profile: &[ProfileSegment],
     apex: DVec3,
@@ -280,6 +284,7 @@ mod tests {
         }]
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn loft_to_point_forms_the_pyramid_on_both_backends() {
         for (solidcore, backend) in [(false, "occt"), (true, "solidcore")] {
@@ -308,6 +313,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn loft_to_point_forms_the_cone_on_both_backends() {
         let pi = std::f64::consts::PI;
@@ -329,6 +335,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn loft_to_point_refuses_coplanar_apex_and_empty_profile() {
         let coplanar = DVec3::new(5.0, 5.0, 0.0);

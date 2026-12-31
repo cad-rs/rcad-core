@@ -100,12 +100,13 @@ pub struct PrincipalProps {
 pub enum KernelBackend {
     /// The SolidCore kernel (crates.io `solidcore`, the SMLib Rust port):
     /// safe Rust, deterministic, one `Kernel` per operation.
+    #[cfg_attr(feature = "kernel-solidcore", default)]
     SolidCore,
     /// The OCCT backend over the Thrivima port (the `occt-*` crates):
     /// bodies carry the [`crate::repr::ShapeRepr::OcctRust`] payload; the
     /// producers mint through the `thrivima_*` doors and the `occt-*`
     /// engines answer the reads. The default backend.
-    #[default]
+    #[cfg_attr(not(feature = "kernel-solidcore"), default)]
     OcctRust,
 }
 

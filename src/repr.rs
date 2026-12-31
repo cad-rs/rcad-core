@@ -23,8 +23,8 @@ pub enum ShapeRepr {
     /// topology doors answer empty and the boolean doors refuse.
     Soup(TriangleSoup),
     /// The second backend (SolidCore, the SMLib Rust port): a full B-rep
-    /// kernel with its own topology arena (`solidcore::Brep`).
-    SolidCore(solidcore::Brep),
+    /// kernel with its own topology arena (`crate::SolidCoreBrep`).
+    SolidCore(crate::SolidCoreBrep),
 }
 
 impl ShapeRepr {
@@ -62,7 +62,7 @@ impl ShapeRepr {
 
     /// The SolidCore form, for the solidcore adapter door ([`crate::solidcore`]).
     /// `None` means the body carries another backend's geometry.
-    pub fn as_solidcore(&self) -> Option<&solidcore::Brep> {
+    pub fn as_solidcore(&self) -> Option<&crate::SolidCoreBrep> {
         match self {
             Self::SolidCore(brep) => Some(brep),
             _ => None,
@@ -70,7 +70,7 @@ impl ShapeRepr {
     }
 
     /// Mutable SolidCore form (the transform write-back).
-    pub fn as_solidcore_mut(&mut self) -> Option<&mut solidcore::Brep> {
+    pub fn as_solidcore_mut(&mut self) -> Option<&mut crate::SolidCoreBrep> {
         match self {
             Self::SolidCore(brep) => Some(brep),
             _ => None,
@@ -333,7 +333,7 @@ pub(crate) struct SolidCoreGuard<'a> {
 }
 
 impl std::ops::Deref for SolidCoreGuard<'_> {
-    type Target = solidcore::Brep;
+    type Target = crate::SolidCoreBrep;
     fn deref(&self) -> &Self::Target {
         self.guard
             .as_solidcore()

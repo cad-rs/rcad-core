@@ -14,6 +14,8 @@
 
 use crate::backend::InertiaTensor;
 use crate::Body;
+pub use crate::curvature::{CurvatureSample, FaceCurvatureGrid, FaceCurvatureSample};
+pub use crate::form::{FormCage, FormCageQuality, FormCageReport, FormCageTopology, FormMatchMode};
 use solidcore::mass::integrator::properties as properties;
 use solidcore::mass::integrator::properties::{
     brep_area, brep_mass_properties, MassProperties, PropertyAttributes,
@@ -25,6 +27,92 @@ use solidcore::topology::edge as sc_edge;
 use solidcore::{boolean as sc_boolean, query as sc_query};
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::Kernel;
+
+/// Move each cage control along its area-weighted incident face normal.
+/// This mirrors the kernel's retired `form_cage::offset_controls` door; the
+/// new upstream API is the aim/limit pair, which needs the limit map.
+fn offset_cage_controls(
+    points: &[solidcore::Vec3],
+    faces: &[Vec<usize>],
+    distance: f64,
+) -> Result<Vec<solidcore::Vec3>, crate::GeometryError> {
+    if !distance.is_finite() {
+        return Err(crate::GeometryError::Invalid(
+            "form offset: distance must be finite".into(),
+        ));
+    }
+    let cross = |a: solidcore::Vec3, b: solidcore::Vec3| {
+        solidcore::Vec3::new(
+            a.y * b.z - a.z * b.y,
+            a.z * b.x - a.x * b.z,
+            a.x * b.y - a.y * b.x,
+        )
+    };
+    let mut normals = vec![solidcore::Vec3::ZERO; points.len()];
+    for face in faces {
+        let [a, b, c, d] = face.as_slice() else {
+            return Err(crate::GeometryError::Invalid(
+                "form offset: control normals require quad faces".into(),
+            ));
+        };
+        let origin = *points.get(*a).ok_or_else(|| {
+            crate::GeometryError::Invalid("form offset: invalid normal control".into())
+        })?;
+        let ab = *points.get(*b).ok_or_else(|| {
+            crate::GeometryError::Invalid("form offset: invalid normal control".into())
+        })? - origin;
+        let ac = *points.get(*c).ok_or_else(|| {
+            crate::GeometryError::Invalid("form offset: invalid normal control".into())
+        })? - origin;
+        let ad = *points.get(*d).ok_or_else(|| {
+            crate::GeometryError::Invalid("form offset: invalid normal control".into())
+        })? - origin;
+        let mut normal = solidcore::Vec3::ZERO;
+        normal += cross(ab, ac);
+        normal += cross(ac, ad);
+        for &index in face {
+            let slot = normals.get_mut(index).ok_or_else(|| {
+                crate::GeometryError::Invalid("form offset: invalid normal control".into())
+            })?;
+            *slot += normal;
+        }
+    }
+    points
+        .iter()
+        .zip(normals)
+        .map(|(&point, normal)| {
+            let len = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+            if !len.is_finite() || len <= 1e-12 {
+                return Err(crate::GeometryError::Invalid(
+                    "form offset: undefined vertex normal".into(),
+                ));
+            }
+            let moved = point + normal * (distance / len);
+            if !moved.x.is_finite() || !moved.y.is_finite() || !moved.z.is_finite() {
+                return Err(crate::GeometryError::Invalid(
+                    "form offset: offset control is not finite".into(),
+                ));
+            }
+            Ok(moved)
+        })
+        .collect()
+}
+
+/// The reach the new face-pair doors need: the two plane points' distance.
+fn plane_pair_reach(
+    a: &solidcore_ops::face_pair::OutwardPlane,
+    b: &solidcore_ops::face_pair::OutwardPlane,
+) -> [f64; 2] {
+    let d = ((b.point[0] - a.point[0]).powi(2)
+        + (b.point[1] - a.point[1]).powi(2)
+        + (b.point[2] - a.point[2]).powi(2))
+    .sqrt();
+    if d.is_finite() && d > 0.0 {
+        [d, d]
+    } else {
+        [1.0, 1.0]
+    }
+}
 
 /// A fresh operation Kernel (the crate's determinism guarantee makes every
 /// op independent; nothing persists between calls).
@@ -345,67 +433,6 @@ pub(crate) fn linear_measure(b: &solidcore::Brep) -> solidcore::Result<f64> {
         .length;
     }
     Ok(total)
-}
-
-/// One sampled curvature point on a solidcore body's face (the part
-/// workbench `analysis_view::Sample`'s second-backend mirror): position,
-/// surface natural normal and the curvatures at it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CurvatureSample {
-    /// The 3D position on the surface.
-    pub point: glam::DVec3,
-    /// The surface's natural unit normal (`Su x Sv` — no face-use flip,
-    /// exactly the OCCT arm's `basis.normal_at` convention).
-    pub normal: glam::DVec3,
-    /// Gaussian curvature at the point.
-    pub gaussian: f64,
-    /// Mean curvature at the point.
-    pub mean: f64,
-    /// Maximum principal curvature at the point.
-    pub k1: f64,
-    /// Minimum principal curvature at the point.
-    pub k2: f64,
-}
-
-/// One grid sample with its own UV coordinates (the grouped grid's form —
-/// the coordinates ride along so the callers can rebuild the grid's rows:
-/// the isocurve view's iso polylines group the samples by them, the
-/// per-face curvature report folds them without any alignment).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FaceCurvatureSample {
-    /// The sample's `(u, v)` in the face's own parameters.
-    pub uv: [f64; 2],
-    /// The 3D position on the surface.
-    pub point: glam::DVec3,
-    /// The surface's natural unit normal (`Su x Sv` — no face-use flip).
-    pub normal: glam::DVec3,
-    /// Gaussian curvature at the point.
-    pub gaussian: f64,
-    /// Mean curvature at the point.
-    pub mean: f64,
-    /// Maximum principal curvature at the point.
-    pub k1: f64,
-    /// Minimum principal curvature at the point.
-    pub k2: f64,
-}
-
-/// One face's curvature grid (the grouped form [`curvature_samples`]
-/// flattens — one evaluation loop, both doors): the face's arena ordinal,
-/// its own parameter box, the grid side the face was sampled with and the
-/// samples that answered. A degenerate sample (a pole, an apex) is absent
-/// from the list — its absence is how the callers see the skip (the flat
-/// gate's skip semantics, byte-stable under the grouping).
-#[derive(Debug, Clone, PartialEq)]
-pub struct FaceCurvatureGrid {
-    /// The face's arena ordinal (the `get_faces` enumeration position —
-    /// the pick layer's occurrence order).
-    pub face: usize,
-    /// The face's own parameter box `(u0, u1, v0, v1)` (`GetUVDomain`).
-    pub domain: [f64; 4],
-    /// The grid side the face was sampled with (`grid.max(2)`).
-    pub n: usize,
-    /// The samples that answered, u-major (the `i` loop outer).
-    pub samples: Vec<FaceCurvatureSample>,
 }
 
 /// Sample every face that carries a surface on a `grid x grid` UV patch
@@ -1614,9 +1641,11 @@ pub fn loft_with_handles(
     let map_end = |end: crate::LoftEndHandle| -> Result<LoftEnd, crate::GeometryError> {
         match end {
             crate::LoftEndHandle::Free => Ok(LoftEnd::Free),
-            crate::LoftEndHandle::Square { weight, order } => {
-                Ok(LoftEnd::Square { weight, order })
-            }
+            crate::LoftEndHandle::Square { weight, order } => Ok(LoftEnd::Square {
+                weight,
+                order,
+                by_control_points: true,
+            }),
             crate::LoftEndHandle::Drafted {
                 angle_deg,
                 weight,
@@ -1637,10 +1666,10 @@ pub fn loft_with_handles(
     };
     let ops_ends = [map_end(ends[0])?, map_end(ends[1])?];
     let ops_body = if cap_ends {
-        loft_with_ends(&sections, true, ops_ends)
+        loft_with_ends(&sections, true, ops_ends, false)
             .map_err(|e| crate::GeometryError::Failed(format!("solidcore loft handles: {e}")))?
     } else {
-        loft_sheet_with_ends(&sections, ops_ends)
+        loft_sheet_with_ends(&sections, ops_ends, false)
             .map_err(|e| crate::GeometryError::Failed(format!("solidcore loft handles: {e}")))?
             .0
     };
@@ -8668,10 +8697,15 @@ pub fn remove_faces_healing_on(
     let (_record, order) = ops_body.to_record().map_err(|e| {
         crate::GeometryError::Failed(format!("remove faces with healing: record: {e}"))
     })?;
-    let healed = solidcore_ops::trim::remove_extending_neighbours_retrying(&ops_body, &order, faces)
-        .map_err(|e| {
-            crate::GeometryError::Failed(format!("remove faces with healing: {e}"))
-        })?
+    let healed = solidcore_ops::trim::remove_extending_neighbours_retrying(
+        &ops_body,
+        &order,
+        faces,
+        |places, attempt| places.iter().find_map(attempt),
+    )
+    .map_err(|e| {
+        crate::GeometryError::Failed(format!("remove faces with healing: {e}"))
+    })?
         .ok_or_else(|| {
             crate::GeometryError::Invalid(
                 "remove faces with healing: the selection cannot be closed by extending neighbours"
@@ -9486,7 +9520,8 @@ pub fn facing_planes_on(
         .map_err(|e| crate::GeometryError::Failed(format!("facing planes: record: {e}")))?;
     let a = outward_plane_of(body, &ops_body, &order, face_a)?;
     let b = outward_plane_of(body, &ops_body, &order, face_b)?;
-    let found = facing_planes(&a, &b)
+    let reach = plane_pair_reach(&a, &b);
+    let found = facing_planes(&a, &b, reach)
         .map_err(|e| crate::GeometryError::Failed(format!("facing planes: {e}")))?;
     Ok(found.map(|f| crate::FacingPlanesSummary {
         thickness: f.thickness,
@@ -9525,7 +9560,8 @@ pub fn drafted_planes_on(
         .map_err(|e| crate::GeometryError::Failed(format!("drafted planes: record: {e}")))?;
     let a = outward_plane_of(body, &ops_body, &order, face_a)?;
     let b = outward_plane_of(body, &ops_body, &order, face_b)?;
-    let found = drafted_planes(&a, &b)
+    let reach = plane_pair_reach(&a, &b);
+    let found = drafted_planes(&a, &b, reach)
         .map_err(|e| crate::GeometryError::Failed(format!("drafted planes: {e}")))?;
     Ok(found.map(|d| crate::DraftedPlanesSummary {
         draft_degrees: d.draft_degrees,
@@ -9778,7 +9814,7 @@ pub fn form_body_with_path(
     path: &[glam::DVec3],
 ) -> Result<Body, crate::GeometryError> {
     let cage = form_cage_for(primitive, width, depth, height, path)?;
-    form_body_from_cage(cage.points, cage.faces, levels)
+    form_body_from_cage(record_points(cage.points), cage.faces, levels)
 }
 
 /// [`form_body_with_path`] with authored cage-edge creases: each
@@ -9799,7 +9835,7 @@ pub fn form_body_creased(
 ) -> Result<Body, crate::GeometryError> {
     let cage = form_cage_for(primitive, width, depth, height, path)?;
     form_body_from_cage_edits(
-        cage.points,
+        record_points(cage.points),
         cage.faces,
         levels,
         &FormCageEdits {
@@ -9825,7 +9861,7 @@ pub fn form_body_control_moved(
 ) -> Result<Body, crate::GeometryError> {
     let cage = form_cage_for(primitive, width, depth, height, path)?;
     form_body_from_cage_edits(
-        cage.points,
+        record_points(cage.points),
         cage.faces,
         levels,
         &FormCageEdits {
@@ -9853,9 +9889,9 @@ pub fn form_body_offset_controls(
         ));
     }
     let cage = form_cage_for(primitive, width, depth, height, path)?;
-    let points = form_cage::offset_controls(&cage.points, &cage.faces, offset)
+    let points = offset_cage_controls(&cage.points, &cage.faces, offset)
         .map_err(|e| crate::GeometryError::Failed(format!("form offset: {e}")))?;
-    form_body_from_cage(points, cage.faces, levels)
+    form_body_from_cage(record_points(points), cage.faces, levels)
 }
 
 /// [`form_body_with_path`] with one control-cage quad face extruded along
@@ -9946,20 +9982,14 @@ pub fn form_body_extruded_face_along(
         false,
     )
     .map_err(|e| crate::GeometryError::Failed(format!("form extrude: {e}")))?;
-    form_body_from_cage(extrusion.cage.points, extrusion.cage.faces, levels)
+    form_body_from_cage(record_points(extrusion.cage.points), extrusion.cage.faces, levels)
 }
 
 /// An editable control cage in millimetres: control points plus quad faces
 /// (indices into `points`). This is the authoring form of a subdivision
 /// body — the prototype family edits it before [`form_body_from_cage_data`]
 /// subdivides it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormCage {
-    /// Control points (mm).
-    pub points: Vec<glam::DVec3>,
-    /// Quad faces (indices into `points`).
-    pub faces: Vec<Vec<usize>>,
-}
+
 
 /// Build the primitive control cage (the authoring form of a form body).
 pub fn form_cage_build(
@@ -9983,10 +10013,10 @@ pub fn form_cage_build(
 /// One Catmull-Clark refinement of the cage (the "smooth" prototype edit):
 /// the control points and quad topology are replaced by the subdivided ones.
 pub fn form_cage_refine(cage: &FormCage) -> Result<FormCage, crate::GeometryError> {
-    let points: Vec<::solidcore::Vec3> = cage
+    let points: Vec<::solidcore_record::Vec3> = cage
         .points
         .iter()
-        .map(|point| ::solidcore::Vec3::new(point.x, point.y, point.z))
+        .map(|point| ::solidcore_record::Vec3::new(point.x, point.y, point.z))
         .collect();
     let (next_points, next_faces) = catmull_clark_step(&points, &cage.faces)?;
     Ok(FormCage {
@@ -10026,10 +10056,10 @@ pub fn form_body_from_cage_data(
         }
         sharp.insert((a.min(b), a.max(b)), value);
     }
-    let points: Vec<::solidcore::Vec3> = cage
+    let points: Vec<::solidcore_record::Vec3> = cage
         .points
         .iter()
-        .map(|point| ::solidcore::Vec3::new(point.x, point.y, point.z))
+        .map(|point| ::solidcore_record::Vec3::new(point.x, point.y, point.z))
         .collect();
     form_body_from_cage_sharp(points, cage.faces.clone(), levels, sharp)
 }
@@ -10359,14 +10389,7 @@ pub fn form_cage_project_plane(
 }
 
 /// How a cage is matched to a reference cage.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FormMatchMode {
-    /// Translate the target so its point centroid meets the reference's.
-    Translation,
-    /// Scale (per axis) and translate the target so its bounding box meets
-    /// the reference's.
-    Bbox,
-}
+
 
 /// Match a cage to a reference cage (the prototype `match` tool).
 pub fn form_cage_match(
@@ -10536,19 +10559,7 @@ pub fn form_cage_repair(cage: &FormCage, tolerance: f64) -> FormCage {
 }
 
 /// Edge/face quality of a cage (prototype "quality").
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormCageQuality {
-    pub edges: usize,
-    pub min_edge: f64,
-    pub max_edge: f64,
-    pub mean_edge: f64,
-    pub faces: usize,
-    pub min_area: f64,
-    pub max_area: f64,
-    pub mean_area: f64,
-    /// Worst face aspect ratio (longest edge / shortest edge).
-    pub worst_aspect: f64,
-}
+
 
 /// Measure the cage's edge lengths and face areas/aspects.
 pub fn form_cage_quality(cage: &FormCage) -> FormCageQuality {
@@ -10616,18 +10627,7 @@ pub fn form_cage_quality(cage: &FormCage) -> FormCageQuality {
 }
 
 /// Topology summary: Euler characteristic, genus, boundary loops.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormCageTopology {
-    pub points: usize,
-    pub edges: usize,
-    pub faces: usize,
-    pub euler: i64,
-    /// Boundary loops (connected components of boundary edges).
-    pub boundary_loops: usize,
-    /// Genus of the closed surface (0 = sphere, 1 = torus); `None` when the
-    /// surface has a boundary.
-    pub genus: Option<i64>,
-}
+
 
 /// Count boundary loops and derive the Euler characteristic/genus.
 pub fn form_cage_topology(cage: &FormCage) -> FormCageTopology {
@@ -10689,21 +10689,7 @@ pub fn form_cage_topology(cage: &FormCage) -> FormCageTopology {
 }
 
 /// The cage's topology/geometry report (prototype "validate"/"inspect").
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormCageReport {
-    pub points: usize,
-    pub faces: usize,
-    pub edges: usize,
-    /// Edges used by exactly one face (an open boundary).
-    pub boundary_edges: usize,
-    /// Edges used by more than two faces (non-manifold).
-    pub non_manifold_edges: usize,
-    /// Degenerate faces (repeated or out-of-range indices).
-    pub degenerate_faces: usize,
-    pub creases: usize,
-    pub min_point: [f64; 3],
-    pub max_point: [f64; 3],
-}
+
 
 /// Count the cage's edges and report boundary/non-manifold/degenerate use.
 pub fn form_cage_report(
@@ -10789,7 +10775,7 @@ pub fn form_body_mirrored(
         .map(|point| {
             let p = glam::DVec3::new(point.x, point.y, point.z);
             let mirrored = p - 2.0 * (p - plane_origin).dot(unit) * unit;
-            ::solidcore::Vec3::new(mirrored.x, mirrored.y, mirrored.z)
+            ::solidcore_record::Vec3::new(mirrored.x, mirrored.y, mirrored.z)
         })
         .collect();
     form_body_from_cage(points, cage.faces, levels)
@@ -10853,10 +10839,10 @@ pub fn form_body_symmetrized(
     };
     let made = mirrored(view, plane, mirror_keep, tolerance)
         .map_err(|e| crate::GeometryError::Invalid(format!("form symmetry: {e:?}")))?;
-    let out: Vec<::solidcore::Vec3> = made
+    let out: Vec<::solidcore_record::Vec3> = made
         .points
         .iter()
-        .map(|p| ::solidcore::Vec3::new(p.x, p.y, p.z))
+        .map(|p| ::solidcore_record::Vec3::new(p.x, p.y, p.z))
         .collect();
     form_body_from_cage(out, cage.faces, levels)
 }
@@ -10938,10 +10924,17 @@ pub fn form_body_extruded_faces_along(
         false,
     )
     .map_err(|e| crate::GeometryError::Failed(format!("form extrude: {e}")))?;
-    form_body_from_cage(extrusion.cage.points, extrusion.cage.faces, levels)
+    form_body_from_cage(record_points(extrusion.cage.points), extrusion.cage.faces, levels)
 }
 
 /// Build the primitive control cage for a form primitive.
+fn record_points(points: Vec<::solidcore::Vec3>) -> Vec<::solidcore_record::Vec3> {
+    points
+        .into_iter()
+        .map(::solidcore_convert::record_vec3)
+        .collect()
+}
+
 fn form_cage_for(
     primitive: &str,
     width: f64,
@@ -11049,7 +11042,7 @@ pub struct FormCageEdits {
 
 /// Subdivide a form cage and triangulate it into the triangle-soup body.
 fn form_body_from_cage(
-    points: Vec<::solidcore::Vec3>,
+    points: Vec<::solidcore_record::Vec3>,
     faces: Vec<Vec<usize>>,
     levels: u32,
 ) -> Result<Body, crate::GeometryError> {
@@ -11058,7 +11051,7 @@ fn form_body_from_cage(
 
 /// [`form_body_from_cage`] with authored cage edits (creases + control moves).
 fn form_body_from_cage_edits(
-    mut points: Vec<::solidcore::Vec3>,
+    mut points: Vec<::solidcore_record::Vec3>,
     faces: Vec<Vec<usize>>,
     levels: u32,
     edits: &FormCageEdits,
@@ -11077,7 +11070,7 @@ fn form_body_from_cage_edits(
 
 /// Subdivide a cage with a pre-resolved edge-sharpness map (index keys).
 fn form_body_from_cage_sharp(
-    mut points: Vec<::solidcore::Vec3>,
+    mut points: Vec<::solidcore_record::Vec3>,
     mut faces: Vec<Vec<usize>>,
     levels: u32,
     mut sharp: std::collections::BTreeMap<(usize, usize), f64>,
@@ -11127,7 +11120,7 @@ fn form_body_from_cage_sharp(
 /// midpoint lies within `tolerance` of the authored point is creased; the
 /// nearest such edge wins and later authors override earlier ones.
 fn resolve_crease_sharpness(
-    points: &[::solidcore::Vec3],
+    points: &[::solidcore_record::Vec3],
     faces: &[Vec<usize>],
     creases: &[(glam::DVec3, f64)],
     tolerance: f64,
@@ -11168,7 +11161,7 @@ fn resolve_crease_sharpness(
 /// Move the cage control nearest `point` by `delta`; the nearest control
 /// within `tolerance` wins and the move is refused when none matches.
 fn move_nearest_control(
-    points: &mut [::solidcore::Vec3],
+    points: &mut [::solidcore_record::Vec3],
     point: glam::DVec3,
     delta: glam::DVec3,
     tolerance: f64,
@@ -11192,7 +11185,7 @@ fn move_nearest_control(
         ))
     })?;
     let control = &mut points[index];
-    *control = ::solidcore::Vec3::new(control.x + delta.x, control.y + delta.y, control.z + delta.z);
+    *control = ::solidcore_record::Vec3::new(control.x + delta.x, control.y + delta.y, control.z + delta.z);
     Ok(())
 }
 
@@ -11205,7 +11198,7 @@ struct CageEdgeTable {
 }
 
 fn cage_edge_table(
-    points: &[::solidcore::Vec3],
+    points: &[::solidcore_record::Vec3],
     faces: &[Vec<usize>],
 ) -> Result<CageEdgeTable, crate::GeometryError> {
     use ::solidcore::form_subdivision::StepEdge;
@@ -11263,9 +11256,9 @@ fn cage_edge_table(
 /// points); this helper owns the connectivity update (each n-gon becomes n
 /// quads: old vertex, next edge point, face point, previous edge point).
 fn catmull_clark_step(
-    points: &[::solidcore::Vec3],
+    points: &[::solidcore_record::Vec3],
     faces: &[Vec<usize>],
-) -> Result<(Vec<::solidcore::Vec3>, Vec<Vec<usize>>), crate::GeometryError> {
+) -> Result<(Vec<::solidcore_record::Vec3>, Vec<Vec<usize>>), crate::GeometryError> {
     let (next_points, next_faces, _) =
         catmull_clark_step_sharp(points, faces, &std::collections::BTreeMap::new())?;
     Ok((next_points, next_faces))
@@ -11275,12 +11268,12 @@ fn catmull_clark_step(
 /// carries each crease onto the child edge the next step subdivides, with
 /// [`::solidcore::form_subdivision::decay_sharpness`] applied once per step.
 fn catmull_clark_step_sharp(
-    points: &[::solidcore::Vec3],
+    points: &[::solidcore_record::Vec3],
     faces: &[Vec<usize>],
     sharp: &std::collections::BTreeMap<(usize, usize), f64>,
 ) -> Result<
     (
-        Vec<::solidcore::Vec3>,
+        Vec<::solidcore_record::Vec3>,
         Vec<Vec<usize>>,
         std::collections::BTreeMap<(usize, usize), f64>,
     ),
@@ -11295,7 +11288,9 @@ fn catmull_clark_step_sharp(
         edge.sharpness = sharp.get(&key).copied().unwrap_or(0.0);
     }
     let corners = vec![0.0_f64; points.len()];
-    let next_points = step_points(points, faces, &edges, &table.incident, &corners)
+    let kernel_points: Vec<::solidcore::Vec3> =
+        points.iter().copied().map(::solidcore_convert::vec3).collect();
+    let next_points = step_points(&kernel_points, faces, &edges, &table.incident, &corners)
         .map_err(|e| crate::GeometryError::Failed(format!("form subdivision: {e}")))?;
     let vertex_count = points.len();
     let face_base = vertex_count + edges.len();
@@ -11324,7 +11319,14 @@ fn catmull_clark_step_sharp(
             ]);
         }
     }
-    Ok((next_points, next_faces, next_sharp))
+    Ok((
+        next_points
+            .into_iter()
+            .map(::solidcore_convert::record_vec3)
+            .collect(),
+        next_faces,
+        next_sharp,
+    ))
 }
 
 #[cfg(test)]

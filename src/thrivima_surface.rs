@@ -6,10 +6,11 @@
 use std::sync::Arc;
 
 use glam::DVec3;
+use occt_extrema::ProjectPointOnCurve;
 use occt_geom::{BSplineCurve, Curve, GeomSurface, HSurface, Surface, TrimmedCurve};
 use occt_gp::{Ax2, Dir, Pnt};
 use occt_topo::brep::tool as bt;
-use occt_topo::{Builder, Face, Shape, ShapeEnum};
+use occt_topo::{top_exp, Builder, Face, Shape, ShapeEnum};
 
 use crate::{Body, GeometryError, ProfileSegment, Result};
 
@@ -542,6 +543,192 @@ pub fn untrim_holes(body: &Body, at: &[usize]) -> Result<Body> {
         out_roots.push(rebuild_tree(root, &replacements)?);
     }
     Ok(crate::occt_payload::body_from_thrivima(out_roots))
+}
+
+/// Split edges at 3D points (the neutral `Body::split_edges_at` OCCT arm):
+/// each `(edge occurrence, world point)` is projected onto the edge's curve
+/// and the edge is rebuilt as two edges meeting at a shared new vertex.
+pub fn split_edges_at(body: &Body, cuts: &[(usize, [f64; 3])]) -> Result<Body> {
+    if cuts.is_empty() {
+        return Err(GeometryError::Invalid(
+            "split edges: no cuts given".into(),
+        ));
+    }
+    let roots = body.thrivima_roots();
+    let builder = Builder;
+    let mut replacements: std::collections::HashMap<usize, Vec<Shape>> =
+        std::collections::HashMap::new();
+    for &(edge_index, point) in cuts {
+        if point.iter().any(|v| !v.is_finite()) {
+            return Err(GeometryError::Invalid(
+                "split edges: cut point must be finite".into(),
+            ));
+        }
+        let Some((edge, world)) = crate::thrivima_bridge::thrivima_nth_kind_placed(
+            &roots,
+            ShapeEnum::Edge,
+            edge_index,
+        ) else {
+            return Err(GeometryError::Invalid(format!(
+                "split edges: edge {edge_index} does not exist"
+            )));
+        };
+        let inverse = world.inverse();
+        let local = inverse.transform_point3(DVec3::new(point[0], point[1], point[2]));
+        let edge = occt_topo::Edge::from_shape_unchecked(edge);
+        let (curve, curve_location, first, last) = bt::curve(&edge);
+        let Some(curve) = curve else {
+            return Err(GeometryError::BackendUnsupported(
+                "split edges: the edge carries no 3D curve".into(),
+            ));
+        };
+        let mut cx = local.x;
+        let mut cy = local.y;
+        let mut cz = local.z;
+        curve_location
+            .inverted()
+            .transformation()
+            .transforms_coords(&mut cx, &mut cy, &mut cz);
+        let curve_point = DVec3::new(cx, cy, cz);
+        let projection = ProjectPointOnCurve::with_range(
+            &pnt(curve_point),
+            &curve,
+            first,
+            last,
+        )
+        .map_err(|e| GeometryError::Failed(format!("split edges: projection: {e}")))?;
+        if projection.nb_points() < 1 {
+            return Err(GeometryError::Invalid(
+                "split edges: the point does not project onto the edge".into(),
+            ));
+        }
+        let parameter = projection
+            .parameter(1)
+            .map_err(|e| GeometryError::Failed(format!("split edges: parameter: {e}")))?;
+        let tolerance = bt::tolerance_edge(&edge);
+        if parameter <= first + tolerance || parameter >= last - tolerance {
+            return Err(GeometryError::Invalid(
+                "split edges: the cut must lie strictly inside the edge".into(),
+            ));
+        }
+        let left = Arc::new(Curve::Trimmed(
+            TrimmedCurve::with_defaults(curve.clone(), first, parameter)
+                .map_err(|e| GeometryError::Failed(format!("split edges: left: {e}")))?,
+        ));
+        let right = Arc::new(Curve::Trimmed(
+            TrimmedCurve::with_defaults(curve, parameter, last)
+                .map_err(|e| GeometryError::Failed(format!("split edges: right: {e}")))?,
+        ));
+        let first_edge = builder.make_edge(Some(left), tolerance);
+        let second_edge = builder.make_edge(Some(right), tolerance);
+        let (v1, v2) = top_exp::vertices(&edge, false);
+        let split_vertex = builder.make_vertex(&pnt(local), tolerance);
+        builder
+            .update_vertex_on_edge(&v1, first, &first_edge, tolerance)
+            .map_err(|e| GeometryError::Failed(format!("split edges: v1: {e}")))?;
+        builder
+            .update_vertex_on_edge(&split_vertex, parameter, &first_edge, tolerance)
+            .map_err(|e| GeometryError::Failed(format!("split edges: v2: {e}")))?;
+        builder
+            .update_vertex_on_edge(&split_vertex, parameter, &second_edge, tolerance)
+            .map_err(|e| GeometryError::Failed(format!("split edges: v3: {e}")))?;
+        builder
+            .update_vertex_on_edge(&v2, last, &second_edge, tolerance)
+            .map_err(|e| GeometryError::Failed(format!("split edges: v4: {e}")))?;
+        // The port's `update_vertex_on_edge` sets the range end but does not
+        // attach the vertex to the edge's TShape child list; add the four
+        // edge-vertex pairs explicitly so the walk sees them.
+        builder
+            .add(first_edge.as_shape(), v1.as_shape())
+            .map_err(|e| GeometryError::Failed(format!("split edges: v1 child: {e}")))?;
+        builder
+            .add(first_edge.as_shape(), split_vertex.as_shape())
+            .map_err(|e| GeometryError::Failed(format!("split edges: v2 child: {e}")))?;
+        builder
+            .add(second_edge.as_shape(), split_vertex.as_shape())
+            .map_err(|e| GeometryError::Failed(format!("split edges: v3 child: {e}")))?;
+        builder
+            .add(second_edge.as_shape(), v2.as_shape())
+            .map_err(|e| GeometryError::Failed(format!("split edges: v4 child: {e}")))?;
+        replacements.insert(
+            edge.tshape_addr(),
+            vec![first_edge.into_shape(), second_edge.into_shape()],
+        );
+    }
+    let mut out_roots = Vec::with_capacity(roots.len());
+    for root in &roots {
+        out_roots.push(rebuild_tree_split(root, &replacements)?);
+    }
+    Ok(crate::occt_payload::body_from_thrivima(out_roots))
+}
+
+/// Rebuild a shape tree, expanding split edges inside their wires.
+fn rebuild_tree_split(
+    shape: &Shape,
+    replacements: &std::collections::HashMap<usize, Vec<Shape>>,
+) -> Result<Shape> {
+    let builder = Builder;
+    match shape.shape_type() {
+        ShapeEnum::Wire => {
+            let wire = builder.make_wire();
+            for child in crate::thrivima_bridge::shape_children(shape) {
+                if child.shape_type() == ShapeEnum::Edge {
+                    if let Some(parts) = replacements.get(&child.tshape_addr()) {
+                        for part in parts {
+                            builder.add(wire.as_shape(), part).map_err(|e| {
+                                GeometryError::Failed(format!("split edges: wire: {e}"))
+                            })?;
+                        }
+                        continue;
+                    }
+                }
+                let rebuilt = rebuild_tree_split(&child, replacements)?;
+                builder.add(wire.as_shape(), &rebuilt).map_err(|e| {
+                    GeometryError::Failed(format!("split edges: wire: {e}"))
+                })?;
+            }
+            Ok(wire.located(shape.location().clone()).into_shape())
+        }
+        ShapeEnum::Face => {
+            let face = Face::from_shape_unchecked(shape.clone());
+            let (surface, location) = bt::surface(&face);
+            let tolerance = bt::tolerance_face(&face);
+            let new_face = builder.make_face_loc(surface, &location, tolerance);
+            for child in crate::thrivima_bridge::shape_children(shape) {
+                if child.shape_type() == ShapeEnum::Wire {
+                    let wire = rebuild_tree_split(&child, replacements)?;
+                    builder.add(new_face.as_shape(), &wire).map_err(|e| {
+                        GeometryError::Failed(format!("split edges: face: {e}"))
+                    })?;
+                }
+            }
+            new_face
+                .as_shape()
+                .set_closed(shape.closed());
+            Ok(new_face
+                .as_shape()
+                .clone()
+                .oriented(shape.orientation())
+                .located(shape.location().clone()))
+        }
+        ShapeEnum::Shell | ShapeEnum::Solid | ShapeEnum::Compound => {
+            let new_shape = match shape.shape_type() {
+                ShapeEnum::Shell => builder.make_shell().into_shape(),
+                ShapeEnum::Solid => builder.make_solid().into_shape(),
+                ShapeEnum::Compound => builder.make_compound().into_shape(),
+                _ => unreachable!(),
+            };
+            for child in crate::thrivima_bridge::shape_children(shape) {
+                let rebuilt = rebuild_tree_split(&child, replacements)?;
+                builder.add(&new_shape, &rebuilt).map_err(|e| {
+                    GeometryError::Failed(format!("split edges: tree: {e}"))
+                })?;
+            }
+            new_shape.set_closed(shape.closed());
+            Ok(new_shape.located(shape.location().clone()))
+        }
+        _ => Ok(shape.clone()),
+    }
 }
 
 // ---------------------------------------------------------------------------

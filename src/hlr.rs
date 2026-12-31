@@ -312,6 +312,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn non_occt_backends_refuse_structured() {
         let solidcore = Body::solidcore_box(10.0, 10.0, 10.0).expect("solidcore box");

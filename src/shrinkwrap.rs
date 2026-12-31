@@ -380,6 +380,7 @@ mod tests {
         ]
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn shrinkwrap_hulls_the_box_on_both_backends() {
         for (body, backend) in box_pair() {
@@ -400,6 +401,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn shrinkwrap_fills_the_concave_l_prism_on_both_backends() {
         for (body, backend) in box_pair() {
@@ -430,6 +432,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn shrinkwrap_encloses_the_cylinder_on_both_backends() {
         for (cyl, backend) in [
@@ -454,6 +457,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn shrinkwrap_tolerance_tightens_the_cylinder_hull_and_rejects_bad_values() {
         for (cyl, backend) in [

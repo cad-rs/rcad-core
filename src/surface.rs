@@ -332,6 +332,10 @@ impl Body {
         if self.is_occt_rust() {
             return reverse_faces_thrivima(self, face_indices);
         }
+        #[cfg(feature = "kernel-solidcore")]
+        if self.is_solidcore() {
+            return self.solidcore_reverse_faces_selected(face_indices);
+        }
         Err(GeometryError::BackendUnsupported(
             "reverse_faces: the body's backend is not supported".into(),
         ))
@@ -697,6 +701,10 @@ impl Body {
         if self.is_occt_rust() {
             return crate::thrivima_surface::ruled_strip(self, edge, direction, distance);
         }
+        #[cfg(feature = "kernel-solidcore")]
+        if self.is_solidcore() {
+            return self.solidcore_ruled_strip(edge, direction, distance);
+        }
         Err(GeometryError::BackendUnsupported(
             "ruled_strip: the body's backend is not supported".into(),
         ))
@@ -899,6 +907,7 @@ mod tests {
 
     /// `reverse_faces_selected` flips only the picked face occurrence on
     /// both backends; the empty selection matches `reverse_faces`.
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn reverse_faces_selected_flips_only_the_picked_face_on_both_backends() {
         let rect = |p0: DVec3, p1: DVec3| ProfileSegment::Line { p0, p1 };
@@ -1178,6 +1187,7 @@ mod tests {
     /// `untrim_holes` takes a face's inner loops away: a 20x20 plate with a
     /// 10x10 hole (area 300) becomes the full 400 plate, and naming one hole
     /// removes exactly that one.
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn untrim_holes_fills_the_inner_loops() {
         let body = holed_plate();
@@ -1660,6 +1670,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn offset_solid_grows_and_shrinks_the_box_on_both_backends() {
         for body in [
@@ -1745,6 +1756,7 @@ mod patch_profiles_tests {
     }
 
     /// A 10x10 square with a radius-2 hole: the face area is 100 - 4*pi.
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn patch_profiles_subtracts_the_hole() {
         let face = Body::patch_profiles(&[square(10.0, 0.0, 0.0), circle(2.0, 5.0, 5.0)])

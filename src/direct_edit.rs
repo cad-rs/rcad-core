@@ -632,6 +632,7 @@ pub fn dome_face(
             "dome_face: height must be finite and positive".into(),
         ));
     }
+    #[cfg(feature = "kernel-solidcore")]
     if body.is_solidcore() {
         let kernel_shape = match shape {
             DomeShape::Elliptical => solidcore_ops::dome::DomeShape::Elliptical,
@@ -3105,6 +3106,7 @@ mod tests {
             .expect("the solidcore box has the face")
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn solidcore_move_planar_face_grows_and_shrinks_the_box() {
         let body = solidcore_box_body();
@@ -3119,6 +3121,7 @@ mod tests {
         close("inward z max", mx.z, 6.0, 1e-6).expect("zmax");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn solidcore_move_planar_faces_moves_a_pair_both_ways() {
         let body = solidcore_box_body();
@@ -3132,6 +3135,7 @@ mod tests {
         close("z max", mx.z, 10.0, 1e-6).expect("zmax");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn solidcore_move_face_refusals_are_structured() {
         let body = solidcore_box_body();
@@ -3147,6 +3151,7 @@ mod tests {
         assert!(matches!(err, GeometryError::Invalid(_)), "got {err:?}");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn split_body_by_plane_splits_a_box_on_both_backends() {
         let bodies = [box_body(), solidcore_box_body()];
@@ -3175,6 +3180,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn split_body_by_plane_refuses_bad_planes_and_misses_on_both_backends() {
         let bodies = [box_body(), solidcore_box_body()];
@@ -3202,6 +3208,7 @@ mod tests {
         assert!(matches!(err, GeometryError::Invalid(_)), "got {err:?}");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn split_face_by_plane_splits_the_top_face_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3239,6 +3246,7 @@ mod tests {
         assert_eq!(out.face_bodies().len(), 7);
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn split_face_by_plane_refuses_a_missed_plane_or_empty_selection() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3262,6 +3270,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn transform_face_translates_and_rotates_on_both_backends() {
         let sc = solidcore_box_body();
@@ -3380,6 +3389,7 @@ mod tests {
         assert!(matches!(err, GeometryError::Invalid(_)), "got {err:?}");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn replace_face_with_plane_moves_a_parallel_plane_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3416,6 +3426,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn replace_face_with_plane_tilts_the_top_face_on_both_backends() {
         let theta = 10.0_f64.to_radians();
@@ -3477,6 +3488,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn replace_face_with_plane_refuses_bad_planes_and_bad_faces() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3530,6 +3542,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn bounding_solid_wraps_the_tight_box_on_both_backends() {
         let origin = DVec3::new(2.0, -1.0, 3.0);
@@ -3603,6 +3616,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn dome_face_raises_the_box_and_cylinder_tops_on_both_backends() {
         for (body, backend) in [(box_body(), "occt"), (solidcore_box_body(), "solidcore")] {
@@ -3651,6 +3665,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn dome_face_refuses_bad_heights_bad_faces_and_non_planar_faces() {
         for (body, backend) in [(box_body(), "occt"), (solidcore_box_body(), "solidcore")] {
@@ -3700,6 +3715,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn chamfer_vertex_cuts_a_box_corner_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3725,6 +3741,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn chamfer_vertex_refuses_bad_distances_and_bad_vertices() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3749,6 +3766,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_creates_the_midplane_sheet_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3784,6 +3802,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_refuses_bad_pairs() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3828,6 +3847,7 @@ mod tests {
         assert!(matches!(err, GeometryError::Invalid(_)), "got {err:?}");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn align_body_places_the_box_bbox_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -3875,6 +3895,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn trim_sheet_by_plane_keeps_either_side_on_both_backends() {
         for solidcore in [false, true] {
@@ -3924,6 +3945,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn trim_sheet_by_plane_refuses_bad_inputs_and_misses_on_both_backends() {
         for solidcore in [false, true] {
@@ -3976,6 +3998,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn imprint_segments_on_face_splits_the_box_top_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -4016,6 +4039,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn imprint_segments_on_face_refuses_bad_faces_curves_and_misses_on_both_backends() {
         for body in [box_body(), solidcore_box_body()] {
@@ -4066,6 +4090,7 @@ mod tests {
         assert!(matches!(err, GeometryError::Invalid(_)), "got {err:?}");
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn imprint_circle_on_face_splits_the_box_top_on_both_backends() {
         let tau = std::f64::consts::TAU;
@@ -4147,6 +4172,7 @@ mod tests {
             })
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_tube_mid_sheet_on_both_backends() {
         let tau = std::f64::consts::TAU;
@@ -4215,6 +4241,7 @@ mod tests {
         outer.boolean(&inner, BoolOp::Cut).expect("frustum shell cut")
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_frustum_mid_sheet_on_both_backends() {
         let pi = std::f64::consts::PI;
@@ -4339,6 +4366,7 @@ mod tests {
             })
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_sphere_mid_sheet_on_both_backends() {
         let pi = std::f64::consts::PI;
@@ -4425,6 +4453,7 @@ mod tests {
             })
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_torus_mid_sheet_on_both_backends() {
         let pi = std::f64::consts::PI;
@@ -4509,6 +4538,7 @@ mod tests {
         outer.boolean(&inner, BoolOp::Cut).expect("bent pipe cut")
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_partial_torus_mid_sheet_on_both_backends() {
         let pi = std::f64::consts::PI;
@@ -4673,6 +4703,7 @@ mod tests {
         hits[0]
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_partial_cylinder_mid_sheet_on_both_backends() {
         let tau = std::f64::consts::TAU;
@@ -4734,6 +4765,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "kernel-solidcore")]
     #[test]
     fn mid_surface_between_faces_extracts_the_partial_cone_mid_sheet_on_both_backends() {
         let tau = std::f64::consts::TAU;
