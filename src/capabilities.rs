@@ -72,6 +72,28 @@ const SOLIDCORE_INSPECTIONS: &[&str] = &[
     "rcad.part.inspect_wall_pairs_apply",
 ];
 
+/// SolidCore-only modeling/surface command prefixes: sheet splits, trims
+/// and joins, loft with handles/tangent ends, swept volumes, cell grids,
+/// hole series and the surface rebuild/match/blend/fillet family. The
+/// Thrivima backend has no twin for these doors.
+const SOLIDCORE_TOOLS: &[&str] = &[
+    "rcad.part.cell_grid",
+    "rcad.part.hole_series",
+    "rcad.part.join_edge",
+    "rcad.part.loft_handles",
+    "rcad.part.loft_to_point_tangent",
+    "rcad.part.split_body_sheet",
+    "rcad.part.split_face_sheet",
+    "rcad.part.surface_blend_sheets",
+    "rcad.part.surface_fillet",
+    "rcad.part.surface_match_edge",
+    "rcad.part.surface_match_plane",
+    "rcad.part.surface_rebuild",
+    "rcad.part.surface_trim_sheet",
+    "rcad.part.surface_untrim_outer",
+    "rcad.part.swept_volume",
+];
+
 /// The capability flags of the selected kernel.
 #[derive(Clone, Copy, Debug)]
 pub struct KernelCapabilities {
@@ -94,6 +116,9 @@ pub struct KernelCapabilities {
     pub remove_ring_groove: bool,
     /// Remove faces with healing.
     pub remove_faces_healing: bool,
+    /// SolidCore-only modeling/surface tools (sheet splits/trims/joins,
+    /// loft handles, swept volume, cell grid, hole series, …).
+    pub solidcore_tools: bool,
     /// SolidCore-only inspection/report tools (control nets, continuity,
     /// wall pairs, curvature combs, healing diagnostics, …).
     pub solidcore_inspect: bool,
@@ -112,6 +137,7 @@ impl KernelCapabilities {
             delete_fillet: true,
             remove_ring_groove: true,
             remove_faces_healing: true,
+            solidcore_tools: true,
             solidcore_inspect: true,
         }
     }
@@ -128,6 +154,7 @@ impl KernelCapabilities {
             delete_fillet: false,
             remove_ring_groove: false,
             remove_faces_healing: false,
+            solidcore_tools: false,
             solidcore_inspect: false,
         }
     }
@@ -143,6 +170,7 @@ impl KernelCapabilities {
             && self.delete_fillet
             && self.remove_ring_groove
             && self.remove_faces_healing
+            && self.solidcore_tools
             && self.solidcore_inspect
     }
 
@@ -174,6 +202,8 @@ impl KernelCapabilities {
             self.remove_ring_groove
         } else if id.starts_with("rcad.part.remove_faces_healing") {
             self.remove_faces_healing
+        } else if SOLIDCORE_TOOLS.iter().any(|prefix| id.starts_with(prefix)) {
+            self.solidcore_tools
         } else if SOLIDCORE_INSPECTIONS.contains(&id) {
             self.solidcore_inspect
         } else {
@@ -208,6 +238,19 @@ mod tests {
             "rcad.part.remove_faces_healing",
             "rcad.part.inspect_wall_pairs",
             "rcad.part.inspect_continuity_apply",
+            "rcad.part.split_body_sheet",
+            "rcad.part.split_face_sheet",
+            "rcad.part.surface_trim_sheet",
+            "rcad.part.join_edge",
+            "rcad.part.swept_volume",
+            "rcad.part.cell_grid",
+            "rcad.part.hole_series",
+            "rcad.part.loft_handles_cut",
+            "rcad.part.loft_to_point_tangent",
+            "rcad.part.surface_fillet_crossing",
+            "rcad.part.surface_match_plane",
+            "rcad.part.surface_rebuild",
+            "rcad.part.surface_untrim_outer",
         ] {
             assert!(!caps.supports_command(id), "{id} should be hidden");
         }
@@ -219,6 +262,11 @@ mod tests {
             "rcad.part.inspect_analysis",
             "rcad.part.inspect_symmetry",
             "rcad.part.mass_properties",
+            "rcad.part.split_body",
+            "rcad.part.split_edge",
+            "rcad.part.surface_trim",
+            "rcad.part.surface_untrim",
+            "rcad.part.surface_loft",
         ] {
             assert!(caps.supports_command(id), "{id} should stay visible");
         }

@@ -2743,6 +2743,7 @@ fn solidcore_boundary_polylines_answer_the_cylinder_rims() -> Result<(), String>
 /// the OCCT arm (whose sphere face carries one parameterization seam wire
 /// and projects it): each arm answers its kernel's true boundary-edge
 /// set.
+#[cfg(feature = "kernel-solidcore")]
 #[test]
 fn solidcore_boundary_polylines_answer_the_fitted_sphere_arcs() -> Result<(), String> {
     let body = rcad_core::Body::solidcore_sphere(DVec3::ZERO, 12.0).map_err(|e| e.to_string())?;
@@ -2779,6 +2780,7 @@ fn solidcore_boundary_polylines_answer_the_fitted_sphere_arcs() -> Result<(), St
 /// card's code side closes upstream (the crates.io report remains the
 /// user-facing piece). rcad-core keeps the no-pole producer (the OCCT
 /// seam topology + the tighter tolerance control).
+#[cfg(feature = "kernel-solidcore")]
 #[test]
 fn solidcore_pole_sphere_mass_card_status() {
     use solidcore::geom::attribute::{AttributeStore, ObjectKey};
