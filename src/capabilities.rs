@@ -108,7 +108,8 @@ pub struct KernelCapabilities {
     /// Weld bead / foot blend (the SolidCore weld tools; the weldment
     /// frame commands are neutral and stay visible).
     pub weld: bool,
-    /// Mesh to solid / reduce / repair.
+    /// Mesh to solid / reduce / repair, plus the triangulated-mesh imports
+    /// (STL/3MF/PLY/OBJ) that ride the kernel's mesh reconstruction.
     pub mesh_fit: bool,
     /// Delete fillet chain.
     pub delete_fillet: bool,
@@ -194,6 +195,10 @@ impl KernelCapabilities {
         } else if id.starts_with("rcad.part.mesh_to_solid")
             || id.starts_with("rcad.part.mesh_reduce")
             || id.starts_with("rcad.part.mesh_repair")
+            || id.starts_with("rcad.part.import_stl")
+            || id.starts_with("rcad.part.import_3mf")
+            || id.starts_with("rcad.part.import_ply")
+            || id.starts_with("rcad.part.import_obj")
         {
             self.mesh_fit
         } else if id.starts_with("rcad.part.delete_fillet") {
@@ -233,6 +238,10 @@ mod tests {
             "rcad.part.develop_faces",
             "rcad.part.weld_bead",
             "rcad.part.mesh_to_solid",
+            "rcad.part.import_stl",
+            "rcad.part.import_3mf",
+            "rcad.part.import_ply",
+            "rcad.part.import_obj",
             "rcad.part.delete_fillet",
             "rcad.part.remove_ring_groove",
             "rcad.part.remove_faces_healing",
@@ -261,6 +270,8 @@ mod tests {
             "rcad.part.weld_remove",
             "rcad.part.inspect_analysis",
             "rcad.part.inspect_symmetry",
+            "rcad.part.import_step",
+            "rcad.part.import_iges",
             "rcad.part.mass_properties",
             "rcad.part.split_body",
             "rcad.part.split_edge",
