@@ -45,35 +45,40 @@ cad-geom = { git = "https://github.com/tangency-labs/solidcore", branch = "main"
 # coexistence migration): the kernel_compat shell and the OCCT-arm
 # operations build over these. Only the crates named directly are listed;
 # the transitive occt-* crates resolve from the same git source.
-occt-gp = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-math = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-prim = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-bop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-brepfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-brepbuilder = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-brepbuilder2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-gprop = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-extrema = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-extrema2 = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-classify = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-check = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-fillet = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-offset = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-sewing = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-shapefix = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-mesh = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-io = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-shapediff = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-bspl = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-geom = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-brepadaptor = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-topo = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-bnd = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-convert = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-hlr = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-approx = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-geomfill = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
-occt-shapeupgrade = { git = "https://github.com/Thrivima-Labs/OCCT-Rust", branch = "main", optional = true }
+#
+# Pinned to the javagg/OCCT-Rust fork of the port (upstream main + the
+# wasm32 clock fix, Thrivima-Labs/OCCT-Rust#6: the BOP timings called
+# std::time::Instant::now() on wasm32-unknown-unknown, which panics). The
+# rcad and rcad-pro workspace tables mirror this source exactly.
+occt-gp = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-math = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-prim = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-bop = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-brepfill = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-brepbuilder = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-brepbuilder2 = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-gprop = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-extrema = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-extrema2 = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-classify = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-check = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-fillet = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-offset = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-sewing = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-shapefix = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-mesh = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-io = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-shapediff = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-bspl = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-geom = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-brepadaptor = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-topo = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-bnd = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-convert = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-hlr = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-approx = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-geomfill = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
+occt-shapeupgrade = { git = "https://github.com/javagg/OCCT-Rust", branch = "main", optional = true }
 glam = { version = "0.29", features = ["serde"] }
 # 形态 A (2026-12-10): rocct-step (the TKDESTEP engine) moved out — the STEP
 # compat layer is the sibling crate rcad-io-step, which depends on this crate.
