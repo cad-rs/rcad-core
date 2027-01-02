@@ -1224,8 +1224,8 @@ fn wire_from_profile_impl(
         && matches!(profile[0], ProfileSegment::Arc { .. })
         && (profile[0].p1() - profile[0].p0()).length() <= 1e-7 * profile[0].p0().length().max(1.0);
     let closed_two_segment = n == 2
-        && (profile[0].p1() - profile[1].p0()).length() <= 1e-7
-        && (profile[1].p1() - profile[0].p0()).length() <= 1e-7;
+        && (profile[0].p1() - profile[1].p0()).length() <= 1e-4
+        && (profile[1].p1() - profile[0].p0()).length() <= 1e-4;
     if require_closed_profile && n < 3 && !closed_arc_profile && !closed_two_segment {
         return Err(crate::GeometryError::Invalid(
             "profile needs >= 3 segments (or a closed arc / closed two-segment loop)".into(),
